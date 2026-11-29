@@ -111,12 +111,12 @@ Si les cartes n'apparaissent pas dans le sélecteur après une installation ou u
 | Onglet (clé `sections`) | Contenu |
 |---|---|
 | `dashboard` | Soldes de tous les comptes, budget du mois en cours |
-| `transactions` | Opérations d'un compte avec solde progressif ; filtres (enregistrables par défaut) ; ajout, modification, ventilation, virement ; pointage (☐/☑) et rapprochement (🔓/🔒) en un clic ; une aide au rapprochement surligne l'opération qui explique un écart de solde ; lier un justificatif (lien ou fichier conservé par le serveur) à une opération, ouvert en un clic (📎) ; une date limite de paiement facultative, les opérations impayées signalées en rouge et celles à payer bientôt en orange — voir [Dates limites de paiement](#dates-limites-de-paiement) ; cocher plusieurs opérations (Maj+clic pour une plage) pour changer d'un coup leur rubrique, leur classe, leur tiers ou leur état (pointée, rapprochée) ; télécharger la liste affichée en CSV |
-| `accounts` | Comptes (courant, épargne, carte, espèces…), devise, solde initial, clôture, un compte par défaut |
+| `transactions` | Opérations d'un compte avec solde progressif ; filtres (enregistrables par défaut) ; ajout, modification, ventilation, virement ; pointage (☐/☑) et rapprochement (🔓/🔒) en un clic ; une aide au rapprochement surligne l'opération qui explique un écart de solde ; lier un justificatif (lien ou fichier conservé par le serveur) à une opération, ouvert en un clic (📎) ; une date limite de paiement facultative, les opérations impayées signalées en rouge et celles à payer bientôt en orange — voir [Dates limites de paiement](#dates-limites-de-paiement) ; cocher plusieurs opérations (Maj+clic pour une plage) pour changer d'un coup leur rubrique, leur classe, leur tiers ou leur état (pointée, rapprochée) ; télécharger la liste affichée en CSV ; recherche dans tous les comptes du profil à la fois |
+| `accounts` | Comptes (courant, épargne, carte, espèces…), devise, solde initial, clôture, un compte par défaut ; ordre alphabétique par défaut, ou ordre personnalisé (▲/▼), repris dans toutes les listes de comptes |
 | `categories` / `tags` | Arborescence des rubriques (recettes / dépenses / épargne) et classes, un second axe d'analyse — voir [Rubriques et classes](#rubriques-et-classes) |
 | `payees` | Tiers avec catégorie par défaut |
-| `budgets` | Budget mensuel par compte : prévu / réalisé, écart, copie d'un budget précédent |
-| `recurrences` | Opérations planifiées (périodiques ou échéanciers), prochaines échéances, génération automatique |
+| `budgets` | Budget mensuel par compte : prévu / réalisé, écart, copie d'un budget précédent ; un bouton **Auto** remplit les mois d'une rubrique à partir de ses opérations planifiées |
+| `recurrences` | Opérations planifiées (périodiques ou échéanciers), prochaines échéances, génération automatique ; regroupement par rubrique, filtres par compte, rubrique, tiers et libellé |
 | `shares` | Dépenses partagées d'un groupe (vacances…) : qui paie la prochaine fois, qui doit combien à qui à la fin |
 | `help` | Aide intégrée : pour commencer, pointage vs rapprochement (avec un cas pratique), concepts, rubriques vs classes, échéancier, budgets, partages |
 
@@ -157,7 +157,7 @@ balances_emphasis:   # facultatif : soldes mis en emphase
 | `custom:my-bank-entry-card` | `account_id`, `fields` — saisie rapide, pré-remplie à partir du tiers ; bouton « Tous les champs » pour afficher les champs masqués |
 | `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — respect du budget mois par mois (réalisé / prévu en %, une ligne par type, 100 % en pointillés) ; les mois hors du budget choisi viennent d'un autre budget du même compte |
-| `custom:my-bank-balance-history-card` | `account_ids`, `period` — évolution du solde (courbe) d'un ou plusieurs comptes, même devise ; une carte = un graphique, composer plusieurs cartes pour séparer des comptes d'échelles ou de devises différentes |
+| `custom:my-bank-balance-history-card` | `account_ids`, `period` — évolution du solde (courbe) d'un ou plusieurs comptes, même devise ; une carte = un graphique, composer plusieurs cartes pour séparer des comptes d'échelles ou de devises différentes ; axe des montants avec la ligne du zéro accentuée, solde de fin dans la légende, survol (ou toucher) pour lire le solde de chaque compte à cette date |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — opérations déjà saisies (datées après aujourd'hui) et échéances pas encore saisies (même vert / rouge, plus clair), par semaine ou par mois selon l'horizon ; recettes au-dessus de l'axe, dépenses en dessous, étiquette = solde de la période |
 | `custom:my-bank-category-spending-card` | `account_ids`, `period` — dépenses par rubrique (barres), le montant le plus élevé fait 100 % |
 | `custom:my-bank-share-card` | — dépenses partagées |

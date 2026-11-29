@@ -91,6 +91,7 @@ const MAX_INSTALLMENTS = 400; // limite de l'API pour un échéancier (plus de 3
 const STEP_MONTHS = { month: 1, quarter: 3, year: 12 };
 const TERM_DAYS = 30; // prévenir quand la dernière échéance d'une planification tombe dans ce délai (= « À venir (30 jours) »)
 const TERM_DISMISS_KEY = "my-bank-term-dismissed";
+const SCHED_GROUP_KEY = "my-bank-schedules-grouped"; // échéancier regroupé par rubrique (défaut : oui)
 const DUE_BANNER_MAX = 5; // opérations à payer listées dans le bandeau du volet Opérations
 const TERM_REFRESH_MS = 5 * 60 * 1000;
 const NAV_KEY = "myBankCard"; // clé de la carte dans history.state (bouton Retour du navigateur)
@@ -525,6 +526,22 @@ const STYLE = `
   .tx-row.recon-match { border-left: 4px solid var(--warning-color, #ffa600); background: rgba(var(--rgb-warning-color, 255, 166, 0), 0.12); }
   .panel-title { flex-basis: 100%; margin: 0 0 4px; padding-bottom: 8px; font-size: 13px; font-weight: 700; color: var(--primary-text-color); border-bottom: 2px solid var(--divider-color); }
   form.entity-form .panel-title { grid-column: 1 / -1; }
+  form.entity-form .form-intro { grid-column: 1 / -1; margin: 0 0 4px; }
+  .b-bar .b-add { margin-left: auto; }
+  .reorder-hint { font-size: 12px; }
+  .sched-filters select, .sched-filters input[type="search"] { max-width: 220px; }
+  .sched-group { margin-bottom: 10px; }
+  .sched-group > .tx-row { margin-left: 20px; padding-left: 10px; border-left: 2px solid var(--divider-color); }
+  @media (max-width: 480px) { .sched-group > .tx-row { margin-left: 10px; padding-left: 8px; } }
+  .sched-group-head { display: flex; justify-content: space-between; gap: 8px; padding: 6px 4px 4px; font-size: 13px; font-weight: 600;
+    color: var(--primary-color); border-bottom: 1px solid var(--divider-color); }
+  .b-pick select { max-width: 100%; }
+  .b-form form.entity-form { margin: 0 0 12px; border-left: 4px solid var(--primary-color); }
+  .b-viewbar { display: flex; gap: 0; margin: 4px 0 12px; border-bottom: 2px solid var(--divider-color); }
+  .b-viewbar button { background: none; color: var(--secondary-text-color); border: none; border-bottom: 3px solid transparent;
+    border-radius: 0; margin-bottom: -2px; padding: 8px 14px; font-weight: 500; }
+  .b-viewbar button.active { color: var(--primary-color); border-bottom-color: var(--primary-color); }
+  .budget-grid button.b-auto { min-height: 24px; padding: 0 6px; font-size: 11px; margin-left: 4px; }
   .tx-row.selectable { display: flex; align-items: center; gap: 8px; }
   .tx-row.selectable .tx-main { flex: 1; min-width: 0; }
   .tx-select-box { display: flex; align-items: center; flex-shrink: 0; }
@@ -1044,7 +1061,8 @@ class MyBankCard extends HTMLElement {
 
   async _items(service, data) {
     const res = await this._call(service, data || {}, true);
-    return (res && res.items) || [];
+    const items = (res && res.items) || [];
+    return service === "list_accounts" ? sortAccounts(items) : items;
   }
 
   async _ensureLookups(force) {
@@ -1292,6 +1310,7 @@ class MyBankCard extends HTMLElement {
       active: this._active,
       returnTo: this._returnTo || null,
       txAccountId: this._txAccountId ?? null,
+      txAllAccounts: !!this._txAllAccounts,
       txRange: this._txRange || null,
       txStart: this._txStart || "",
       txEnd: this._txEnd || "",
@@ -1332,6 +1351,7 @@ class MyBankCard extends HTMLElement {
     this._active = view.active;
     this._returnTo = view.returnTo;
     this._txAccountId = view.txAccountId ?? undefined;
+    this._txAllAccounts = !!view.txAllAccounts;
     this._txRange = view.txRange || undefined;
     this._txStart = view.txStart;
     this._txEnd = view.txEnd;
@@ -1379,7 +1399,10 @@ class MyBankCard extends HTMLElement {
   async _showCategoryOps(categoryId, ctx) {
     if (this._active !== "transactions") this._returnTo = { active: this._active };
     this._active = "transactions";
-    if (ctx.account) this._txAccountId = ctx.account;
+    if (ctx.account) {
+      this._txAccountId = ctx.account;
+      this._txAllAccounts = false;
+    }
     this._txFilters = { ...TX_FILTERS, category: String(categoryId), sub: true };
     this._txFiltersOpen = true;
     if (ctx.start) {
@@ -1515,7 +1538,8 @@ class MyBankCard extends HTMLElement {
     const method = this._lookups.method.get(tx.payment_method_id);
     const due = dueStatus(tx, this._due);
     const dueText = tx.due_date ? t("limite le {date}", { date: frDate(tx.due_date) }) : "";
-    const sub = [frDate(tx.date), this._txCounterpart(tx), this._categoryLabel(tx), method ? method.name : "", dueText]
+    const accountName = this._txAllAccounts ? ((this._lookups.account.get(tx.account_id) || {}).name || "") : "";
+    const sub = [frDate(tx.date), accountName, this._txCounterpart(tx), this._categoryLabel(tx), method ? method.name : "", dueText]
       .filter(Boolean)
       .map(esc)
       .join(" · ");
@@ -1549,7 +1573,7 @@ class MyBankCard extends HTMLElement {
   _dueBannerHtml(accountId) {
     if (!this._due) return "";
     const own = this._due.items
-      .filter((x) => x.account_id === accountId)
+      .filter((x) => accountId == null || x.account_id === accountId)
       .sort((a, b) => (a.status === b.status ? 0 : a.status === "overdue" ? -1 : 1));
     const lines = own.slice(0, DUE_BANNER_MAX).map((x) => {
       const vars = { label: esc(this._txTitle(x)), amount: fmtMoney(x.amount, this._currency(x.account_id)), date: esc(frDate(x.due_date)), when: esc(daysFromToday(x.due_date)) };
@@ -1573,6 +1597,22 @@ class MyBankCard extends HTMLElement {
       return;
     }
     if (!accounts.some((a) => a.id === this._txAccountId)) this._txAccountId = this._pickAccountId(accounts);
+    // « Rechercher dans tous les comptes » : tous les comptes du profil affiché (clôturés compris, pour
+    // retrouver une ancienne opération) ; sans objet avec un seul compte.
+    const multi = this._lookups.accounts.length > 1;
+    if (!multi) this._txAllAccounts = false;
+    const all = !!this._txAllAccounts;
+    if (all && this._txRecon) {
+      // le rapprochement porte sur un seul compte : quitté, période d'avant rétablie
+      this._txRecon = false;
+      this._txFilters = this._txFilters && { ...this._txFilters, reconciled: "" };
+      if (this._txReconSaved) {
+        this._txRange = this._txReconSaved.range;
+        this._txStart = this._txReconSaved.start;
+        this._txEnd = this._txReconSaved.end;
+        this._txReconSaved = null;
+      }
+    }
     this._txRange = this._txRange || "month";
     this._txFilters = this._txFilters || this._loadDefaultTxFilters();
     this._txSelected = this._txSelected || new Set();
@@ -1587,18 +1627,23 @@ class MyBankCard extends HTMLElement {
       query.start = this._rangeStart(this._txRange);
       if (this._txRange === "month_strict") query.end = monthEndIso();
     }
-    const [data, due] = await Promise.all([this._call("list_account_transactions", query, true), myBankDue(this._hass)]);
+    const load = all
+      ? Promise.all(this._lookups.accounts.map((a) => this._items("list_account_transactions", { ...query, account_id: a.id })))
+        .then((lists) => lists.flat().sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1)))
+      : this._call("list_account_transactions", query, true).then((data) => (data && data.items) || []);
+    const [items, due] = await Promise.all([load, myBankDue(this._hass)]);
     this._due = due;
-    this._txAll = (data && data.items) || [];
+    this._txAll = items;
     this._txItems = new Map(this._txAll.map((x) => [x.id, x]));
 
     this._bodyEl.innerHTML = `
       <div class="tx-toolbar">
         ${this._returnTo ? `<button class="secondary tx-back">← ${t("Retour")}</button>` : ""}
-        <select class="tx-account">${accounts.map((a) => `<option value="${a.id}" ${a.id === this._txAccountId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
+        <select class="tx-account">${all ? `<option value="all" selected>${t("Tous")}</option>` : ""}${accounts.map((a) => `<option value="${a.id}" ${!all && a.id === this._txAccountId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
+        ${multi ? `<label class="check-inline tx-all-label"><input type="checkbox" class="tx-all-accounts" ${all ? "checked" : ""}> ${t("Rechercher dans tous les comptes")}</label>` : ""}
         <select class="tx-range">${RANGES.map((r) => `<option value="${r.key}" ${r.key === this._txRange ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>
         <button class="secondary tx-filter-btn"></button>
-        <button class="secondary tx-recon-btn ${this._txRecon ? "active" : ""}">${t("Rapprochement")}</button>
+        <button class="secondary tx-recon-btn ${this._txRecon ? "active" : ""}" ${all ? `disabled title="${esc(t("Le rapprochement se fait compte par compte : choisir un compte"))}"` : ""}>${t("Rapprochement")}</button>
         <button class="add">+ ${t("Ajouter")}</button>
       </div>
       <div class="tx-filters" ${this._txFiltersOpen ? "" : "hidden"}>${this._txFiltersHtml(query)}</div>
@@ -1607,13 +1652,13 @@ class MyBankCard extends HTMLElement {
         <label>${t("Solde du site bancaire")}<input type="text" inputmode="decimal" name="reconBalance" value="${esc(this._txReconBalance || "")}"></label>
         <span class="recon-diff"></span>
       </div>
-      <div class="tx-due">${this._dueBannerHtml(this._txAccountId)}</div>
+      <div class="tx-due">${this._dueBannerHtml(all ? null : this._txAccountId)}</div>
       <div class="form-container"></div>
       <div class="tx-summary"></div>
       <div class="tx-count"></div>
       <div class="tx-list"></div>
     `;
-    this._paintSummary(this._lookups.account.get(this._txAccountId));
+    this._paintSummary(all ? null : this._lookups.account.get(this._txAccountId));
     this._refreshSummary().catch(() => {}); // soldes éventuellement modifiés ailleurs depuis le dernier chargement
     this._paintTxList();
 
@@ -1647,7 +1692,15 @@ class MyBankCard extends HTMLElement {
       this._renderActive();
     });
     this._bodyEl.querySelector(".tx-account").addEventListener("change", (ev) => {
+      if (ev.target.value === "all") return;
       this._txAccountId = Number(ev.target.value);
+      this._txAllAccounts = false; // un compte choisi : on quitte la recherche dans tous les comptes
+      this._renderActive();
+    });
+    const allBox = this._bodyEl.querySelector(".tx-all-accounts");
+    if (allBox) allBox.addEventListener("change", () => {
+      this._txAllAccounts = allBox.checked;
+      this._txSelected.clear();
       this._renderActive();
     });
     this._bodyEl.querySelector(".tx-range").addEventListener("change", (ev) => {
@@ -1769,7 +1822,8 @@ class MyBankCard extends HTMLElement {
       // Un 2e clic replie l'encart au lieu de le rouvrir tout neuf (et de reforcer le focus dessus).
       if (formContainer.innerHTML) { closeForms(); return; }
       closeForms();
-      this._showTransactionForm(formContainer, null);
+      // tous les comptes : le compte de la nouvelle opération se choisit dans le formulaire
+      this._showTransactionForm(formContainer, null, undefined, this._txAllAccounts ? { chooseAccount: true } : {});
     });
     list.addEventListener("click", (ev) => {
       const checkbox = ev.target.closest(".tx-select");
@@ -1938,13 +1992,16 @@ class MyBankCard extends HTMLElement {
   // que la ligne de la liste, plus l'état (pointée/rapprochée) qui n'y est qu'en icône.
   _downloadTxCsv() {
     const items = this._txVisibleItems();
+    const all = !!this._txAllAccounts;
     const headers = [
+      ...(all ? [t("Compte")] : []),
       t("Date"), t("Libellé"), t("Tiers"), t("Rubrique"), t("Mode de règlement"),
       t("Montant"), t("Solde"), t("Pointée"), t("Rapprochée"), t("Date limite de paiement"),
     ];
     const rows = items.map((tx) => {
       const method = this._lookups.method.get(tx.payment_method_id);
       return [
+        ...(all ? [(this._lookups.account.get(tx.account_id) || {}).name || ""] : []),
         frDate(tx.date),
         this._txTitle(tx),
         this._txCounterpart(tx),
@@ -1961,8 +2018,8 @@ class MyBankCard extends HTMLElement {
     const span = dates.length
       ? dates[0] === dates[dates.length - 1] ? dates[0] : `${dates[0]}_${dates[dates.length - 1]}`
       : isoDate(new Date());
-    const account = this._lookups.account.get(this._txAccountId);
-    const name = (account ? account.name : "compte").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+    const account = all ? null : this._lookups.account.get(this._txAccountId);
+    const name = (all ? t("tous-les-comptes") : account ? account.name : "compte").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
     downloadCsv(`operations-${name}-${span}.csv`, headers, rows);
   }
 
@@ -2007,7 +2064,7 @@ class MyBankCard extends HTMLElement {
       ? t("{n} opération affichée selon les critères", { n: 1 })
       : t("{n} opérations affichées selon les critères", { n: items.length });
     this._bodyEl.querySelector(".tx-count").textContent = shown + (active
-      ? ` · ${t("sur {all} · total {total}", { all: this._txAll.length, total: fmtMoney(total, this._currency(this._txAccountId)) })}`
+      ? ` · ${t("sur {all} · total {total}", { all: this._txAll.length, total: fmtMoney(total, this._currency(this._txAllAccounts && items.length ? items[0].account_id : this._txAccountId)) })}`
         + (catIds ? ` ${t("(part de la rubrique)")}` : "")
       : "");
     if (this._txRecon) this._paintRecon(); // la liste vient d'être redessinée : la mise en évidence doit l'être aussi
@@ -2068,10 +2125,13 @@ class MyBankCard extends HTMLElement {
 
   _paintSummary(account) {
     const el = this._bodyEl.querySelector(".tx-summary");
-    if (!el || !account) return;
-    const adj = this._txAdj && this._txAdj.accountId === account.id ? this._txAdj : null;
-    const values = balanceValues(account, adj);
-    const items = balanceLayout(this._config, SUMMARY_BALANCES).map(({ def, emphasis }) => {
+    if (!el || (!account && !this._txAllAccounts)) return;
+    const adj = account && this._txAdj && this._txAdj.accountId === account.id ? this._txAdj : null;
+    const values = account ? balanceValues(account, adj) : {};
+    // Tous les comptes : pas de solde commun (le solde après chaque ligne reste celui de son compte).
+    const items = this._txAllAccounts
+      ? [`<span>${t("Tous les comptes ({n}) · solde après chaque ligne : celui de son compte", { n: this._lookups.accounts.length })}</span>`]
+      : balanceLayout(this._config, SUMMARY_BALANCES).map(({ def, emphasis }) => {
       const v = values[def.key];
       // budget inclus : rien tant qu'il n'est pas calculé, ni sans budget en cours sur le compte
       if (def.key === "with_budget" && v == null) return "";
@@ -2130,7 +2190,7 @@ class MyBankCard extends HTMLElement {
   // Re-reads only the balances above the list (after a state change or a delete).
   async _refreshSummary() {
     const accountId = this._txAccountId;
-    const keys = new Set(balanceLayout(this._config, SUMMARY_BALANCES).map((x) => x.def.key));
+    const keys = this._txAllAccounts ? new Set() : new Set(balanceLayout(this._config, SUMMARY_BALANCES).map((x) => x.def.key));
     const [accounts, adj] = await Promise.all([
       this._items("list_accounts"),
       this._balanceAdjustments(accountId, keys),
@@ -2138,7 +2198,7 @@ class MyBankCard extends HTMLElement {
     this._lookups.accounts = accounts;
     this._lookups.account = new Map(accounts.map((a) => [a.id, a]));
     this._txAdj = adj;
-    this._paintSummary(this._lookups.account.get(this._txAccountId));
+    this._paintSummary(this._txAllAccounts ? null : this._lookups.account.get(this._txAccountId));
     if (this._txRecon) this._paintRecon(); // le solde banque (pointé) vient de changer (pointage, rapprochement, suppression)
   }
 
@@ -2157,7 +2217,7 @@ class MyBankCard extends HTMLElement {
   async _refreshDue() {
     this._due = await myBankDue(this._hass);
     const banner = this._bodyEl && this._bodyEl.querySelector(".tx-due");
-    if (banner) banner.innerHTML = this._dueBannerHtml(this._txAccountId);
+    if (banner) banner.innerHTML = this._dueBannerHtml(this._txAllAccounts ? null : this._txAccountId);
   }
 
   // Pointage et rapprochement : deux boutons distincts (une rapprochée est forcément pointée).
@@ -2253,7 +2313,7 @@ class MyBankCard extends HTMLElement {
   // qui affiche / masque les champs masqués), cancelLabel, autofocus (défaut : oui), onSaved({ service, payload, accountId }) à la place du rafraîchissement du volet Opérations.
   _showTransactionForm(container, tx, onClose, opts = {}) {
     const L = this._lookups;
-    let accountId = this._txAccountId;
+    let accountId = tx ? tx.account_id : this._txAccountId;
     const account = L.account.get(accountId);
     const hidden = opts.hidden || new Set();
     const isTransfer = tx ? !!tx.transfer_account_id : false;
@@ -2730,8 +2790,7 @@ class MyBankCard extends HTMLElement {
         </div>`;
       })
       .join("");
-    const listHtml = schedules
-      .map((s) => {
+    const rowHtml = (s) => {
         const globalEntry = s.auto && s.use_global_lead_days && s.next_date ? autoEntryDate(s.next_date, s, settings) : null;
         const sub = [
           this._schedAccounts(s),
@@ -2761,8 +2820,54 @@ class MyBankCard extends HTMLElement {
             </div>
           </div>
         </div>`;
-      })
-      .join("");
+    };
+    // Filtres (compte, rubrique sous-rubriques comprises, tiers, libellé) et regroupement par rubrique :
+    // tout se fait dans la carte, sur la liste déjà lue ; l'état est gardé le temps de la session.
+    const f = this._schedFilters || (this._schedFilters = { account: "", category: "", payee: "", text: "", group: this._schedGroupPref() });
+    const usedAccounts = new Set(schedules.flatMap((x) => [x.account_id, x.transfer_account_id]).filter((id) => id != null));
+    const usedPayees = new Set(schedules.map((x) => x.payee_id).filter((id) => id != null));
+    const usedCats = new Set(schedules.map((x) => x.category_id).filter((id) => id != null));
+    const catsShown = this._lookups.categories.filter((c) => usedCats.has(c.id) || this._lookups.categories.some((d) => usedCats.has(d.id) && this._catAncestors(d.id).includes(c.id)));
+    const filterHtml = `
+      <div class="tx-toolbar sched-filters">
+        <select class="sf-account" title="${t("Compte")}"><option value="">${t("Tous les comptes")}</option>${this._lookups.accounts.filter((a) => usedAccounts.has(a.id)).map((a) => `<option value="${a.id}" ${String(a.id) === f.account ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
+        <select class="sf-category" title="${t("Rubrique")}"><option value="">${t("Toutes les rubriques")}</option><option value="none" ${f.category === "none" ? "selected" : ""}>${t("Sans rubrique")}</option>${catsShown.map((c) => `<option value="${c.id}" ${String(c.id) === f.category ? "selected" : ""}>${esc("\u00a0\u00a0".repeat(c.depth) + c.name)}</option>`).join("")}</select>
+        <select class="sf-payee" title="${t("Tiers|champ")}"><option value="">${t("Tous les tiers")}</option>${this._lookups.payees.filter((x) => usedPayees.has(x.id)).sort((a, b) => a.name.localeCompare(b.name, LOCALE, { sensitivity: "base" })).map((x) => `<option value="${x.id}" ${String(x.id) === f.payee ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+        <input type="search" class="sf-text" placeholder="${t("Libellé ou notes")}" value="${esc(f.text)}">
+        <label class="check-inline"><input type="checkbox" class="sf-group" ${f.group ? "checked" : ""}> ${t("Regrouper par rubrique")}</label>
+        <button type="button" class="secondary sf-reset">${t("Réinitialiser")}</button>
+      </div>
+      <div class="tx-count sf-count"></div>`;
+    const matches = (x) => {
+      if (f.account && x.account_id !== Number(f.account) && x.transfer_account_id !== Number(f.account)) return false;
+      if (f.category === "none" && x.category_id != null) return false;
+      if (f.category && f.category !== "none" && (x.category_id == null || !(x.category_id === Number(f.category) || this._catAncestors(x.category_id).includes(Number(f.category))))) return false;
+      if (f.payee && x.payee_id !== Number(f.payee)) return false;
+      if (f.text) {
+        const needle = f.text.toLocaleLowerCase(LOCALE);
+        const payee = x.payee_id != null ? (this._lookups.payee.get(x.payee_id) || {}).name || "" : "";
+        if (![x.label, x.notes || "", payee].some((v) => v.toLocaleLowerCase(LOCALE).includes(needle))) return false;
+      }
+      return true;
+    };
+    const catRank = new Map(this._lookups.categories.map((c, i) => [c.id, i]));
+    const listHtmlOf = () => {
+      const kept = schedules.filter(matches);
+      if (!kept.length) return { html: "", count: 0 };
+      if (!f.group) return { html: kept.map(rowHtml).join(""), count: kept.length };
+      const groups = new Map();
+      for (const x of kept) {
+        const key = x.category_id != null && this._lookups.category.has(x.category_id) ? x.category_id : null;
+        groups.set(key, [...(groups.get(key) || []), x]);
+      }
+      const keys = [...groups.keys()].sort((a, b) => (a === null) - (b === null) || (catRank.get(a) ?? 0) - (catRank.get(b) ?? 0));
+      const html = keys.map((key) => {
+        const rows = groups.get(key);
+        const title = key === null ? t("Sans rubrique") : this._catPath(key);
+        return `<div class="sched-group"><div class="sched-group-head"><span>${esc(title)}</span><span class="muted">${rows.length}</span></div>${rows.map(rowHtml).join("")}</div>`;
+      }).join("");
+      return { html, count: kept.length };
+    };
     this._bodyEl.innerHTML = `
       <div class="toolbar sched-toolbar">
         <label class="check-inline"><input type="checkbox" class="g-auto-enabled" ${settings.auto_entry_enabled ? "checked" : ""}>${t("Saisie automatique de toutes les opérations")}</label>
@@ -2771,12 +2876,43 @@ class MyBankCard extends HTMLElement {
       </div>
       <div class="form-container"></div>
       <div class="month-sep">${t("Opérations planifiées")}</div>
-      <div class="sched-list">${listHtml || `<div class="empty">${t("Aucune opération planifiée.")}</div>`}</div>
+      ${schedules.length ? filterHtml : ""}
+      <div class="sched-list">${schedules.length ? "" : `<div class="empty">${t("Aucune opération planifiée.")}</div>`}</div>
       <div class="month-sep">${t("À venir (30 jours)")}</div>
       <div class="upcoming-list">${upcomingHtml || `<div class="empty">${t("Aucune échéance dans les 30 prochains jours.")}</div>`}</div>
     `;
     const formContainer = this._bodyEl.querySelector(".form-container");
     this._bodyEl.querySelector(".add").addEventListener("click", () => this._showScheduleForm(formContainer, null));
+    const schedList = this._bodyEl.querySelector(".sched-list");
+    const paintList = () => {
+      if (!schedules.length) return;
+      const { html, count } = listHtmlOf();
+      schedList.innerHTML = html || `<div class="empty">${t("Aucune opération planifiée ne correspond aux filtres.")}</div>`;
+      const filtered = f.account || f.category || f.payee || f.text;
+      this._bodyEl.querySelector(".sf-count").textContent = filtered ? t("{n} planification(s) sur {total}", { n: count, total: schedules.length }) : "";
+    };
+    if (schedules.length) {
+      const bar = this._bodyEl.querySelector(".sched-filters");
+      const sync = () => {
+        f.account = bar.querySelector(".sf-account").value;
+        f.category = bar.querySelector(".sf-category").value;
+        f.payee = bar.querySelector(".sf-payee").value;
+        f.text = bar.querySelector(".sf-text").value.trim();
+        if (f.group !== bar.querySelector(".sf-group").checked) {
+          f.group = bar.querySelector(".sf-group").checked;
+          try { window.localStorage.setItem(SCHED_GROUP_KEY, f.group ? "1" : "0"); } catch (e) { /* stockage indisponible */ }
+        }
+        paintList();
+      };
+      bar.addEventListener("change", sync);
+      bar.querySelector(".sf-text").addEventListener("input", sync);
+      bar.querySelector(".sf-reset").addEventListener("click", () => {
+        Object.assign(f, { account: "", category: "", payee: "", text: "" });
+        for (const sel of [".sf-account", ".sf-category", ".sf-payee", ".sf-text"]) bar.querySelector(sel).value = "";
+        paintList();
+      });
+      paintList();
+    }
     const gEnabled = this._bodyEl.querySelector(".g-auto-enabled");
     const gDays = this._bodyEl.querySelector(".g-auto-days");
     const gDaysInput = this._bodyEl.querySelector(".g-auto-days-input");
@@ -2814,7 +2950,7 @@ class MyBankCard extends HTMLElement {
         alert(errMsg(err));
       }
     });
-    this._bodyEl.querySelector(".sched-list").addEventListener("click", async (ev) => {
+    schedList.addEventListener("click", async (ev) => {
       const btn = ev.target.closest("button");
       const row = ev.target.closest(".tx-row[data-id]");
       if (!btn || !row) return;
@@ -2837,6 +2973,28 @@ class MyBankCard extends HTMLElement {
     const open = this._openSchedule && this._schedItems.get(this._openSchedule);
     this._openSchedule = null;
     if (open) await this._showOccurrences(formContainer, open);
+  }
+
+  // Identifiants des rubriques ancêtres (parent, grand-parent…), du plus proche au plus lointain.
+  _catAncestors(id) {
+    const out = [];
+    let c = this._lookups.category.get(id);
+    while (c && c.parent_id != null && !out.includes(c.parent_id)) {
+      out.push(c.parent_id);
+      c = this._lookups.category.get(c.parent_id);
+    }
+    return out;
+  }
+
+  // « Logement › Électricité » : nom complet d'une rubrique, pour un titre de groupe.
+  _catPath(id) {
+    const c = this._lookups.category.get(id);
+    if (!c) return "";
+    return [...this._catAncestors(id).reverse().map((a) => (this._lookups.category.get(a) || {}).name), c.name].filter(Boolean).join(" › ");
+  }
+
+  _schedGroupPref() {
+    try { return window.localStorage.getItem(SCHED_GROUP_KEY) !== "0"; } catch (e) { return true; }
   }
 
   _schedAccounts(s) {
@@ -3433,30 +3591,52 @@ class MyBankCard extends HTMLElement {
     }
     this._budgetView = this._budgetView || "report";
     const budget = budgets.find((b) => b.id === this._budgetId);
+    const view = this._budgetView;
     this._bodyEl.innerHTML = `
-      <div class="tx-toolbar">
-        ${budgets.length ? `<select class="b-select">${budgets.map((b) => `<option value="${b.id}" ${b.id === this._budgetId ? "selected" : ""}>${esc(b.name)} — ${esc(accountName(b.account_id))}${b.archived ? ` ${t("(archivé)")}` : ""}</option>`).join("")}</select>
-        <select class="b-view"><option value="report" ${this._budgetView === "report" ? "selected" : ""}>${t("Suivi")}</option><option value="grid" ${this._budgetView === "grid" ? "selected" : ""}>${t("Saisie|vue")}</option></select>` : ""}
-        <button class="b-add">+ ${t("Budget")}</button>
-        ${budget ? `<button class="secondary b-copy">${t("Copier")}</button><button class="secondary b-edit">${t("Modifier")}</button><button class="secondary b-del">${t("Supprimer")}</button>` : ""}
+      <div class="tx-toolbar b-bar">
+        ${budgets.length ? `<label class="check-inline b-pick">${t("Budget")} <select class="b-select">${budgets.map((b) => `<option value="${b.id}" ${b.id === this._budgetId ? "selected" : ""}>${esc(b.name)} — ${esc(accountName(b.account_id))}${b.archived ? ` ${t("(archivé)")}` : ""}</option>`).join("")}</select></label>` : ""}
+        ${budget ? `<button class="secondary b-edit">${t("Modifier")}</button><button class="secondary b-copy">${t("Copier")}</button><button class="secondary b-del">${t("Supprimer")}</button>` : ""}
+        <button class="b-add">+ ${t("Nouveau budget")}</button>
       </div>
-      <div class="form-container"></div>
+      <div class="form-container b-form"></div>
+      ${budget ? `<div class="b-viewbar" role="tablist">
+        <button type="button" class="b-view-btn ${view === "report" ? "active" : ""}" data-view="report">${t("Suivi")}</button>
+        <button type="button" class="b-view-btn ${view === "grid" ? "active" : ""}" data-view="grid">${t("Saisie des montants")}</button>
+      </div>` : ""}
       <div class="b-content">${budget ? `<div class="loading">${t("Chargement…")}</div>` : `<div class="empty">${t("Aucun budget. Un budget suit un compte : montants prévus par rubrique et par mois, puis réalisé et écarts.")}</div>`}</div>
     `;
     const formContainer = this._bodyEl.querySelector(".form-container");
     const on = (sel, evt, fn) => { const el = this._bodyEl.querySelector(sel); if (el) el.addEventListener(evt, fn); };
+    // Création ou copie : seul le formulaire reste affiché (le suivi d'un autre budget en dessous prêtait à confusion).
+    const isolate = (hide) => {
+      for (const sel of [".b-bar", ".b-viewbar", ".b-content"]) {
+        const el = this._bodyEl.querySelector(sel);
+        if (el) el.hidden = hide;
+      }
+    };
+    const openAlone = (cfg) => {
+      isolate(true);
+      this._showForm(formContainer, cfg, null, null, () => {
+        formContainer.innerHTML = "";
+        isolate(false);
+      });
+    };
     on(".b-select", "change", (ev) => { this._budgetId = Number(ev.target.value); this._renderActive(); });
-    on(".b-view", "change", (ev) => { this._budgetView = ev.target.value; this._renderActive(); });
-    on(".b-add", "click", () => this._showForm(formContainer, this._budgetConfig(), null));
+    this._bodyEl.querySelectorAll(".b-view-btn").forEach((btn) => btn.addEventListener("click", () => {
+      if (btn.dataset.view === this._budgetView) return;
+      this._budgetView = btn.dataset.view;
+      this._renderActive();
+    }));
+    on(".b-add", "click", () => openAlone(this._budgetConfig(t("Nouveau budget"))));
     // Modifier un budget = aussi saisir ses montants : on passe en vue saisie sous le formulaire.
     on(".b-edit", "click", async () => {
       if (this._budgetView !== "grid") {
         this._budgetView = "grid";
         await this._renderActive();
       }
-      this._showForm(this._bodyEl.querySelector(".form-container"), this._budgetConfig(), { ...budget, start_month: budget.start_month.slice(0, 7) });
+      this._showForm(this._bodyEl.querySelector(".form-container"), this._budgetConfig(t("Paramètres du budget « {name} »", { name: budget.name })), { ...budget, start_month: budget.start_month.slice(0, 7) });
     });
-    on(".b-copy", "click", () => this._showForm(formContainer, this._budgetCopyConfig(budget), null));
+    on(".b-copy", "click", () => openAlone(this._budgetCopyConfig(budget)));
     on(".b-del", "click", async () => {
       if (!confirm(t("Supprimer le budget « {name} » et tous ses montants ?", { name: budget.name }))) return;
       try {
@@ -3473,8 +3653,10 @@ class MyBankCard extends HTMLElement {
     else await this._renderBudgetReport(content, budget);
   }
 
-  _budgetConfig() {
+  _budgetConfig(title) {
     return {
+      title,
+      intro: t("Un budget suit un compte : après la création, la saisie des montants prévus par rubrique et par mois s'ouvre."),
       idField: "budget_id",
       services: ["create_budget", "update_budget"],
       afterSave: (res) => {
@@ -3499,6 +3681,8 @@ class MyBankCard extends HTMLElement {
     const next = isoDate(new Date(y, m, 1)).slice(0, 7); // mois suivant la fin du budget copié
     return {
       services: ["copy_budget"],
+      title: t("Copier le budget « {name} »", { name: source.name }),
+      intro: t("Le nouveau budget reprend le compte et les montants prévus de « {name} », décalés sur ses propres mois.", { name: source.name }),
       submitLabel: t("Copier"),
       afterSave: (res) => { if (res && res.id) this._budgetId = res.id; },
       beforeSave: (payload) => ({ ...payload, budget_id: source.id }),
@@ -3705,8 +3889,17 @@ class MyBankCard extends HTMLElement {
   }
 
   async _renderBudgetGrid(content, budget) {
-    const data = await this._call("get_budget_lines", { budget_id: budget.id }, true);
+    const [data, schedules] = await Promise.all([
+      this._call("get_budget_lines", { budget_id: budget.id }, true),
+      this._items("list_schedules", { account_id: budget.account_id, active: true }).catch(() => []),
+    ]);
     const months = data.months;
+    // Planifications actives du compte du budget, par rubrique : bouton « Auto » sur ces rubriques.
+    const schedulesOf = new Map();
+    for (const sc of schedules) {
+      if (sc.account_id !== budget.account_id || sc.category_id == null) continue;
+      schedulesOf.set(sc.category_id, [...(schedulesOf.get(sc.category_id) || []), sc]);
+    }
     const cell = new Map(data.lines.map((l) => [`${l.category_id}|${l.month}`, l.amount]));
     const used = new Set(data.lines.map((l) => l.category_id));
     const cats = this._lookups.categories.filter((c) => c.active || used.has(c.id));
@@ -3718,7 +3911,7 @@ class MyBankCard extends HTMLElement {
     const valueCells = (cls) => months.map((m) => `<td class="${cls}" data-month="${m}"></td>`).join("") + `<td class="num row-total"></td>`;
     const rowHtml = (c) => `<tr data-cat="${c.id}" data-parent="${c.parent_id ?? ""}" data-kind="${c.kind}" class="${parents.has(c.id) ? "tree-branch" : ""}">
         <td class="sticky">${this._treeLabel(c.name, c.depth, shown.has(c.id), this._catInfoHtml(c.id, { account: budget.account_id }))}
-          <button type="button" class="b-right" title="${t("Recopier le dernier montant saisi sur les mois suivants")}">⇉</button></td>
+          <button type="button" class="b-right" title="${t("Recopier le dernier montant saisi sur les mois suivants")}">⇉</button>${schedulesOf.has(c.id) ? `<button type="button" class="secondary b-auto" title="${esc(t("Remplir la ligne avec les montants des opérations planifiées de cette rubrique, mois par mois ({labels})", { labels: schedulesOf.get(c.id).map((sc) => sc.label).join(", ") }))}">${t("Auto")}</button>` : ""}</td>
         ${months.map((m) => `<td><input type="text" inputmode="decimal" data-month="${m}" value="${esc(cell.has(`${c.id}|${m}`) ? inputAmount(cell.get(`${c.id}|${m}`)) : "")}"><span class="agg"></span></td>`).join("")}
         <td class="num row-total"></td>
       </tr>`;
@@ -3816,6 +4009,57 @@ class MyBankCard extends HTMLElement {
     });
     tbody.addEventListener("focusout", (ev) => {
       if (!ev.relatedTarget || !tbody.contains(ev.relatedTarget)) clearCross();
+    });
+    // « Auto » : montants de l'échéancier (montant de base ou montant propre de chaque échéance), additionnés
+    // par mois du budget ; les échéances sautées ne comptent pas. Les mois sans échéance sont vidés.
+    tbody.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".b-auto");
+      if (!btn) return;
+      const tr = btn.closest("tr");
+      const catId = Number(tr.dataset.cat);
+      const sign = direction(tr.dataset.kind);
+      btn.disabled = true;
+      try {
+        const sums = new Map(months.map((m) => [m, 0]));
+        const lastMonth = months[months.length - 1];
+        for (const sc of schedulesOf.get(catId) || []) {
+          const occ = await this._call("list_schedule_occurrences", { schedule_id: sc.id, upcoming: 240 }, true);
+          let items = occ.items;
+          // Sans fin : l'API omet les échéances antérieures à la création (« ignored ») et s'arrête après
+          // 240 échéances à venir ; les dates suivent alors la règle (pas de date propre hors échéancier), et
+          // chaque échéance vaut le montant de base sauf montant propre ou saut lus dans la grille de l'API.
+          if (sc.total_occurrences == null) {
+            const byRank = new Map(items.map((o) => [o.rank, o]));
+            items = [];
+            for (let rank = 1; rank <= 5000; rank++) {
+              const known = byRank.get(rank);
+              const date = known ? known.date : occurrenceDate(sc.start_date, sc.unit, sc.every, rank);
+              if (date.slice(0, 7) > lastMonth) break;
+              items.push(known || { rank, date, amount: sc.amount, status: "pending" });
+            }
+          }
+          for (const o of items) {
+            const m = o.date.slice(0, 7);
+            if (o.status === "skipped" || !sums.has(m)) continue;
+            sums.set(m, sums.get(m) + sign * Number(o.amount));
+          }
+        }
+        const inputs = [...tr.querySelectorAll("input")];
+        const filled = inputs.some((el) => el.value.trim());
+        const values = inputs.map((el) => {
+          const v = Math.round(sums.get(el.dataset.month) * 100) / 100;
+          return v ? (v < 0 ? "-" : "") + inputAmount(v.toFixed(2)) : "";
+        });
+        if (filled && inputs.some((el, i) => el.value.trim() !== values[i])
+          && !confirm(t("Remplacer les montants saisis de « {name} » par ceux de l'échéancier ?", { name: (this._lookups.category.get(catId) || {}).name || "" }))) return;
+        inputs.forEach((el, i) => (el.value = values[i]));
+        dirty = true;
+        refresh();
+      } catch (err) {
+        alert(errMsg(err));
+      } finally {
+        btn.disabled = false;
+      }
     });
     tbody.addEventListener("click", (ev) => {
       const btn = ev.target.closest(".b-right");
@@ -4352,6 +4596,17 @@ class MyBankCard extends HTMLElement {
       load: async () => (await this._ensureLookups(true)).accounts,
       idField: "account_id",
       services: ["create_account", "update_account", "delete_account"],
+      // Ordre personnalisé : ▲ / ▼ sur chaque ligne ; « Ordre alphabétique » remet toutes les positions à 0.
+      reorder: {
+        service: "update_account",
+        custom: (items) => accountsCustomOrdered(items),
+      },
+      // Un compte créé alors qu'un ordre personnalisé existe se range à la fin, pas en tête (position 0).
+      beforeSave: (payload) => {
+        const list = (this._lookups && this._lookups.accounts) || [];
+        if (payload.account_id != null || !accountsCustomOrdered(list)) return payload;
+        return { ...payload, position: Math.max(0, ...list.map((a) => Number(a.position) || 0)) + 1 };
+      },
       move: {
         service: "move_account",
         account: true,
@@ -4522,6 +4777,7 @@ class MyBankCard extends HTMLElement {
         ${cfg.columns.map((c) => `<td class="${c.num ? "num" : ""}">${c.html(it)}</td>`).join("")}
         <td class="actions">
           ${cfg.childAction ? `<button class="child" title="${t("Ajouter un sous-élément")}">＋</button>` : ""}
+          ${cfg.reorder ? `<button class="up" title="${t("Monter")}" ${items.indexOf(it) === 0 ? "disabled" : ""}>▲</button><button class="down" title="${t("Descendre")}" ${items.indexOf(it) === items.length - 1 ? "disabled" : ""}>▼</button>` : ""}
           ${cfg.move && it.transaction_count ? `<button class="move" title="${t("Déplacer ses opérations vers…")}">⇄</button>` : ""}
           <button class="edit" title="${t("Modifier")}">✎</button>
           <button class="del" title="${t("Supprimer")}">✕</button>
@@ -4531,6 +4787,8 @@ class MyBankCard extends HTMLElement {
       <div class="toolbar">
         ${cfg.search ? `<input type="search" class="filter" placeholder="${t("Rechercher…")}">` : ""}
         <button class="add">+ ${t("Ajouter")}</button>
+        ${cfg.reorder && items.length > 1 ? `<span class="muted reorder-hint">${cfg.reorder.custom(items) ? t("Ordre personnalisé (▲ / ▼), repris dans toutes les listes de comptes.") : t("Ordre alphabétique ; ▲ / ▼ pour choisir un autre ordre, repris dans toutes les listes de comptes.")}</span>
+          ${cfg.reorder.custom(items) ? `<button class="secondary reorder-alpha">${t("Ordonner par ordre alphabétique")}</button>` : ""}` : ""}
       </div>
       <div class="ok-msg" ${this._flashMsg ? "" : "hidden"}>${esc(this._flashMsg || "")}</div>
       <div class="form-container"></div>
@@ -4559,6 +4817,24 @@ class MyBankCard extends HTMLElement {
       closeForms();
       this._showForm(formContainer, cfg, null);
     });
+    // Positions écrites seulement là où elles changent ; toutes les lignes reçoivent 1..N (ordre complet et stable).
+    const savePositions = async (positions, focusId) => {
+      const changes = items.filter((it) => Number(it.position) !== positions.get(it.id));
+      this._bodyEl.querySelectorAll(".actions button, .reorder-alpha").forEach((b) => (b.disabled = true));
+      try {
+        for (const it of changes) await this._call(cfg.reorder.service, { [cfg.idField]: it.id, position: positions.get(it.id) }, false);
+      } catch (err) {
+        alert(errMsg(err));
+      }
+      this._lookups = null;
+      this._focusId = focusId;
+      this._renderActive(true);
+    };
+    const alphaBtn = this._bodyEl.querySelector(".reorder-alpha");
+    if (alphaBtn) alphaBtn.addEventListener("click", () => {
+      if (!confirm(t("Remettre les comptes dans l'ordre alphabétique ?"))) return;
+      savePositions(new Map(items.map((it) => [it.id, 0])), null);
+    });
     if (this._focusId != null) {
       const tr = this._bodyEl.querySelector(`tbody tr[data-id="${this._focusId}"]`);
       this._focusId = null;
@@ -4578,7 +4854,14 @@ class MyBankCard extends HTMLElement {
       const tr = ev.target.closest("tr[data-id]");
       if (!btn || !tr) return;
       const item = items.find((it) => it.id === Number(tr.dataset.id));
-      if (btn.classList.contains("edit")) {
+      if (btn.classList.contains("up") || btn.classList.contains("down")) {
+        const order = [...items];
+        const i = order.indexOf(item);
+        const j = btn.classList.contains("up") ? i - 1 : i + 1;
+        if (j < 0 || j >= order.length) return;
+        [order[i], order[j]] = [order[j], order[i]];
+        savePositions(new Map(order.map((it, k) => [it.id, k + 1])), item.id);
+      } else if (btn.classList.contains("edit")) {
         inlineForm(tr, item);
       } else if (btn.classList.contains("child")) {
         inlineForm(tr, null, { parent_id: item.id });
@@ -4684,6 +4967,8 @@ class MyBankCard extends HTMLElement {
   _showForm(container, cfg, item, preset, onClose) {
     container.innerHTML = `
       <form class="entity-form">
+        ${cfg.title ? `<span class="panel-title">${esc(cfg.title)}</span>` : ""}
+        ${cfg.intro && !item ? `<div class="muted hint form-intro">${esc(cfg.intro)}</div>` : ""}
         ${cfg.fields.map((f) => this._fieldHtml(f, item, preset)).join("")}
         <div class="form-actions">
           <button type="submit">${cfg.submitLabel || (item ? t("Enregistrer") : t("Créer"))}</button>
@@ -4812,6 +5097,20 @@ function seriesColors(hass) {
   return hass && hass.themes && hass.themes.darkMode ? SERIES_DARK : SERIES_LIGHT;
 }
 
+// Ordre des comptes partout dans les cartes : alphabétique par défaut ; dès qu'un ordre personnalisé a été
+// fait dans l'onglet Comptes (une position non nulle dans le profil), cet ordre-là, puis le nom.
+function accountsCustomOrdered(list) {
+  return list.some((a) => Number(a.position) !== 0);
+}
+
+function sortAccounts(list) {
+  const custom = new Set(list.filter((a) => Number(a.position) !== 0).map((a) => a.profile_id));
+  return [...list].sort((a, b) => (a.profile_id ?? 0) - (b.profile_id ?? 0)
+    || (custom.has(a.profile_id) ? Number(a.position) - Number(b.position) : 0)
+    || String(a.name).localeCompare(String(b.name), LOCALE, { sensitivity: "base", numeric: true })
+    || a.id - b.id);
+}
+
 function svgEl(tag, attrs) {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -4833,6 +5132,34 @@ function axisDate(iso, withYear) {
   const opts = { day: "numeric", month: "short" };
   if (withYear) opts.year = "numeric";
   return new Date(y, m - 1, d).toLocaleDateString(LOCALE, opts);
+}
+
+// Graduations régulières et « rondes » (pas de 1, 2 ou 5 × 10^n) couvrant [lo, hi], environ `count` intervalles.
+function niceTicks(lo, hi, count) {
+  if (!(hi > lo)) hi = lo + 1;
+  const raw = (hi - lo) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((st) => st >= raw) || 10 * mag;
+  const first = Math.floor(lo / step) * step, last = Math.ceil(hi / step) * step;
+  const out = [];
+  for (let v = first; v <= last + step / 2; v += step) out.push(Math.abs(v) < step / 1e6 ? 0 : Number(v.toPrecision(12)));
+  return out;
+}
+
+// Montant abrégé pour un axe (« 1,2 k€ », « -500 € ») : discret, toujours dans la devise du compte.
+const COMPACT_FORMATTERS = new Map();
+function compactMoneyFormatter(currency) {
+  const key = `${LOCALE}|${currency}`;
+  if (!COMPACT_FORMATTERS.has(key)) {
+    let f;
+    try {
+      f = new Intl.NumberFormat(LOCALE, { style: "currency", currency, notation: "compact", maximumFractionDigits: 1 });
+    } catch (e) {
+      f = new Intl.NumberFormat(LOCALE, { notation: "compact", maximumFractionDigits: 1 });
+    }
+    COMPACT_FORMATTERS.set(key, f);
+  }
+  return COMPACT_FORMATTERS.get(key);
 }
 
 const SIMPLE_STYLE = `
@@ -4868,6 +5195,7 @@ const SIMPLE_STYLE = `
   .amt-bad { color: var(--error-color, #db4437); }
   .chart-wrap svg { display: block; width: 100%; height: auto; overflow: visible; }
   .chart-grid { stroke: var(--divider-color); stroke-width: 1; }
+  .chart-zero { stroke: var(--secondary-text-color); stroke-width: 1.5; opacity: 0.8; }
   .chart-tick { fill: var(--secondary-text-color); font-size: 10px; }
   .chart-label { fill: var(--primary-text-color); font-size: 11px; font-weight: 600; }
   .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--secondary-text-color); margin-top: 8px; }
@@ -4876,6 +5204,10 @@ const SIMPLE_STYLE = `
   .chart-wrap { position: relative; }
   .chart-target { stroke: var(--secondary-text-color); stroke-width: 1; stroke-dasharray: 4 4; opacity: 0.7; }
   .chart-cross { stroke: var(--secondary-text-color); stroke-width: 1; opacity: 0.4; }
+  .chart-hit { cursor: crosshair; touch-action: pan-y; }
+  .chart-marker { pointer-events: none; }
+  .chart-legend .chart-end-value { color: var(--primary-text-color); font-weight: 600; }
+  .chart-legend .chart-end-value.neg, .chart-tip strong.neg { color: var(--error-color, #db4437); }
   .chart-hover { fill: var(--secondary-text-color); opacity: 0.08; }
   .chart-tip { position: absolute; top: 0; z-index: 1; pointer-events: none; background: var(--card-background-color, #fff);
     border: 1px solid var(--divider-color); border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.6;
@@ -5273,57 +5605,106 @@ class MyBankBalanceHistoryCard extends MyBankSimpleCard {
 
   _paintLineChart(host, series, start, end, currency) {
     const colors = seriesColors(this._hass);
-    const W = 560, H = 190, pad = { l: 8, r: 54, t: 10, b: 20 };
+    // Opérations déjà saisies datées dans le futur : l'axe va jusqu'à la dernière, sinon la ligne sortirait du cadre.
+    end = series.reduce((m, s) => (s.points[s.points.length - 1].date > m ? s.points[s.points.length - 1].date : m), end);
+    const W = 560, H = 200, pad = { l: 50, r: 10, t: 10, b: 20 };
     const t0 = new Date(start).getTime(), t1 = Math.max(new Date(end).getTime(), t0 + 1);
     const all = series.flatMap((s) => s.points.map((p) => p.value));
     const yMin = Math.min(...all), yMax = Math.max(...all);
     const padY = (yMax - yMin) * 0.08 || Math.max(1, Math.abs(yMax) * 0.05);
-    const lo = yMin - padY, hi = yMax + padY;
+    // Graduations « rondes » (1, 2 ou 5 × 10^n) qui couvrent la plage ; elles fixent l'échelle verticale.
+    const ticks = niceTicks(yMin - padY, yMax + padY, 4);
+    const lo = ticks[0], hi = ticks[ticks.length - 1];
     const x = (d) => pad.l + ((new Date(d).getTime() - t0) / (t1 - t0)) * (W - pad.l - pad.r);
     const y = (v) => H - pad.b - ((v - lo) / (hi - lo)) * (H - pad.t - pad.b);
     const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
-    [0, 0.5, 1].forEach((f) => {
-      const gy = pad.t + f * (H - pad.t - pad.b);
-      svg.appendChild(svgEl("line", { x1: pad.l, x2: W - pad.r, y1: gy, y2: gy, class: "chart-grid" }));
+    const compact = compactMoneyFormatter(currency);
+    ticks.forEach((v) => {
+      const gy = y(v);
+      // Ligne du zéro plus marquée que les autres : un solde négatif se lit d'un coup d'œil.
+      svg.appendChild(svgEl("line", { x1: pad.l, x2: W - pad.r, y1: gy, y2: gy, class: v === 0 ? "chart-zero" : "chart-grid" }));
+      const lbl = svgEl("text", { x: pad.l - 6, y: gy + 3, class: "chart-tick", "text-anchor": "end" });
+      lbl.textContent = compact.format(v);
+      svg.appendChild(lbl);
     });
-    [start, end].forEach((d, i) => {
-      const lbl = svgEl("text", { x: i === 0 ? pad.l : W - pad.r, y: H - 6, class: "chart-tick", "text-anchor": i === 0 ? "start" : "end" });
+    const mid = isoDate(new Date((t0 + t1) / 2));
+    [[start, "start"], [mid, "middle"], [end, "end"]].forEach(([d, anchor]) => {
+      const lbl = svgEl("text", { x: x(d), y: H - 6, class: "chart-tick", "text-anchor": anchor });
       lbl.textContent = axisDate(d, true);
       svg.appendChild(lbl);
     });
-    // Étiquettes de fin de ligne écartées verticalement si deux dernières valeurs sont proches, pour ne pas
-    // se chevaucher (plusieurs comptes qui terminent à des soldes voisins).
-    const labelY = new Map(series.map((s) => [s, y(s.points[s.points.length - 1].value)]));
-    const minGap = 13;
-    [...series].sort((a, b) => labelY.get(a) - labelY.get(b)).reduce((prevY, s) => {
-      const wanted = Math.max(labelY.get(s), prevY);
-      labelY.set(s, wanted);
-      return wanted + minGap;
-    }, -Infinity);
     series.forEach((s, i) => {
       const color = colors[i % colors.length];
       const d = s.points.map((p, j) => (j === 0 ? "M" : "L") + x(p.date) + "," + y(p.value)).join(" ");
-      svg.appendChild(svgEl("path", { d, fill: "none", stroke: color, "stroke-width": 2 }));
-      s.points.forEach((p) => {
-        const dot = svgEl("circle", { cx: x(p.date), cy: y(p.value), r: 2.5, fill: color });
-        const title = svgEl("title", {});
-        title.textContent = `${s.name} — ${frDate(p.date)} : ${fmtMoney(p.value, currency)}`;
-        dot.appendChild(title);
-        svg.appendChild(dot);
-      });
-      const last = s.points[s.points.length - 1];
-      const lbl = svgEl("text", { x: x(last.date) + 6, y: labelY.get(s) + 3, class: "chart-label" });
-      lbl.textContent = fmtMoney(last.value, currency);
-      svg.appendChild(lbl);
+      svg.appendChild(svgEl("path", { d, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }));
+      s.points.forEach((p) => svg.appendChild(svgEl("circle", { cx: x(p.date), cy: y(p.value), r: 2.5, fill: color })));
     });
+    // Survol (souris) ou toucher : repère vertical, un point sur chaque courbe et une infobulle avec le solde
+    // de chaque compte en fin de journée à la date pointée (dernière opération du jour comprise).
+    const cross = svgEl("line", { x1: 0, x2: 0, y1: pad.t, y2: H - pad.b, class: "chart-cross", visibility: "hidden" });
+    svg.appendChild(cross);
+    const markers = series.map((s, i) => {
+      const m = svgEl("circle", { r: 4.5, fill: colors[i % colors.length], stroke: "var(--card-background-color, #fff)", "stroke-width": 2, visibility: "hidden", class: "chart-marker" });
+      svg.appendChild(m);
+      return m;
+    });
+    const hit = svgEl("rect", { x: pad.l, y: 0, width: W - pad.l - pad.r, height: H, fill: "transparent", class: "chart-hit" });
+    svg.appendChild(hit);
     host.innerHTML = "";
     host.appendChild(svg);
-    if (series.length > 1) {
-      const legend = document.createElement("div");
-      legend.className = "chart-legend";
-      legend.innerHTML = series.map((s, i) => `<span><span class="dot" style="background:${colors[i % colors.length]}"></span>${esc(s.name)}</span>`).join("");
-      host.appendChild(legend);
-    }
+    const tip = document.createElement("div");
+    tip.className = "chart-tip";
+    tip.hidden = true;
+    host.appendChild(tip);
+    const valueAt = (s, day) => {
+      let v = s.points[0].value;
+      for (const p of s.points) {
+        if (p.date > day) break;
+        v = p.value;
+      }
+      return v;
+    };
+    const show = (day) => {
+      const cx = x(day);
+      cross.setAttribute("x1", cx);
+      cross.setAttribute("x2", cx);
+      cross.setAttribute("visibility", "visible");
+      const rows = series.map((s, i) => {
+        const v = valueAt(s, day);
+        markers[i].setAttribute("cx", cx);
+        markers[i].setAttribute("cy", y(v));
+        markers[i].setAttribute("visibility", "visible");
+        return `<div><span class="dot" style="background:${colors[i % colors.length]}"></span>${esc(s.name)} : <strong class="${v < 0 ? "neg" : ""}">${fmtMoney(v, currency)}</strong></div>`;
+      }).join("");
+      tip.innerHTML = `<div class="tt-title">${esc(frDate(day))}</div>${rows}`;
+      const left = (cx / W) * 100;
+      tip.style.left = left > 55 ? "" : `calc(${left}% + 10px)`;
+      tip.style.right = left > 55 ? `calc(${100 - left}% + 10px)` : "";
+      tip.hidden = false;
+    };
+    const hide = () => {
+      tip.hidden = true;
+      cross.setAttribute("visibility", "hidden");
+      markers.forEach((m) => m.setAttribute("visibility", "hidden"));
+    };
+    const pointTo = (ev) => {
+      const box = svg.getBoundingClientRect();
+      if (!box.width) return;
+      const sx = ((ev.clientX - box.left) / box.width) * W;
+      const f = Math.min(1, Math.max(0, (sx - pad.l) / (W - pad.l - pad.r)));
+      show(isoDate(new Date(t0 + f * (t1 - t0) + 12 * 3600 * 1000))); // midi : jamais de recul d'un jour au changement d'heure
+    };
+    hit.addEventListener("pointermove", pointTo);
+    hit.addEventListener("pointerdown", pointTo);
+    svg.addEventListener("pointerleave", hide);
+    // Légende : nom du compte et solde de fin (dernière opération saisie, futures comprises) entre parenthèses.
+    const legend = document.createElement("div");
+    legend.className = "chart-legend";
+    legend.innerHTML = series.map((s, i) => {
+      const last = s.points[s.points.length - 1].value;
+      return `<span><span class="dot" style="background:${colors[i % colors.length]}"></span>${esc(s.name)} <span class="chart-end-value ${last < 0 ? "neg" : ""}">(${fmtMoney(last, currency)})</span></span>`;
+    }).join("");
+    host.appendChild(legend);
   }
 }
 
@@ -5891,7 +6272,8 @@ class MyBankSimpleEditor extends HTMLElement {
     const res = await this._hass.connection.sendMessagePromise({
       type: "call_service", domain: "my_bank", service, service_data: {}, return_response: true,
     });
-    const items = (res && res.response && res.response.items) || [];
+    let items = (res && res.response && res.response.items) || [];
+    if (service === "list_accounts") items = sortAccounts(items);
     if (service !== "list_accounts" || plain) return items;
     // Comptes de tous les profils : « Profil · Compte » dès deux profils (deux comptes peuvent porter le même nom).
     const profiles = await myBankProfiles(this._hass);
@@ -6167,6 +6549,30 @@ class MyBankCategorySpendingCardEditor extends MyBankSimpleEditor {
 // @@I18N-BEGIN@@ — généré par i18n/gen.py depuis i18n/dict.json (clé : texte français de la carte)
 const I18N = {
   en: {
+    "Aucune opération planifiée ne correspond aux filtres.": "No scheduled transaction matches the filters.",
+    "Auto": "Auto",
+    "Copier le budget « {name} »": "Copy the budget “{name}”",
+    "Le nouveau budget reprend le compte et les montants prévus de « {name} », décalés sur ses propres mois.": "The new budget takes the account and planned amounts of “{name}”, shifted onto its own months.",
+    "Le rapprochement se fait compte par compte : choisir un compte": "Reconciliation is done one account at a time: choose an account",
+    "Libellé ou notes": "Description or notes",
+    "Nouveau budget": "New budget",
+    "Ordonner par ordre alphabétique": "Sort alphabetically",
+    "Ordre alphabétique ; ▲ / ▼ pour choisir un autre ordre, repris dans toutes les listes de comptes.": "Alphabetical order; ▲ / ▼ to choose another order, used in every account list.",
+    "Ordre personnalisé (▲ / ▼), repris dans toutes les listes de comptes.": "Custom order (▲ / ▼), used in every account list.",
+    "Paramètres du budget « {name} »": "Settings of the budget “{name}”",
+    "Rechercher dans tous les comptes": "Search all accounts",
+    "Regrouper par rubrique": "Group by category",
+    "Remettre les comptes dans l'ordre alphabétique ?": "Put the accounts back in alphabetical order?",
+    "Remplacer les montants saisis de « {name} » par ceux de l'échéancier ?": "Replace the amounts entered for “{name}” with those of the scheduled transactions?",
+    "Remplir la ligne avec les montants des opérations planifiées de cette rubrique, mois par mois ({labels})": "Fill the row with the amounts of this category's scheduled transactions, month by month ({labels})",
+    "Réinitialiser": "Reset",
+    "Saisie des montants": "Amounts entry",
+    "Tous les comptes": "All accounts",
+    "Tous les comptes ({n}) · solde après chaque ligne : celui de son compte": "All accounts ({n}) · balance after each line: that of its own account",
+    "Tous les tiers": "All payees",
+    "Un budget suit un compte : après la création, la saisie des montants prévus par rubrique et par mois s'ouvre.": "A budget follows an account: once it is created, the entry of planned amounts per category and per month opens.",
+    "tous-les-comptes": "all-accounts",
+    "{n} planification(s) sur {total}": "{n} scheduled transaction(s) out of {total}",
     "Profil": "Profile",
     "Profils": "Profiles",
     "Celui affiché dans la carte principale": "The one shown in the main card",
@@ -6745,6 +7151,30 @@ const I18N = {
     "Une opération peut avoir une date limite de paiement (facultative ; une planification peut la poser sur les opérations qu'elle génère, en jours après leur date). Tant qu'elle n'est pas pointée, elle est signalée en orange quelques jours avant (délai réglé dans les options de l'intégration), puis en rouge comme impayée une fois la date limite dépassée. La pointer fait disparaître l'alerte.": "A transaction can have a payment due date (optional; a scheduled transaction can set it on the transactions it generates, as a number of days after their date). Until it is cleared, it is flagged in orange a few days before (delay set in the integration options), then in red as unpaid once the due date has passed. Clearing it removes the warning.",
   },
   de: {
+    "Aucune opération planifiée ne correspond aux filtres.": "Keine geplante Buchung entspricht den Filtern.",
+    "Auto": "Auto",
+    "Copier le budget « {name} »": "Budget „{name}“ kopieren",
+    "Le nouveau budget reprend le compte et les montants prévus de « {name} », décalés sur ses propres mois.": "Das neue Budget übernimmt Konto und geplante Beträge von „{name}“, verschoben auf seine eigenen Monate.",
+    "Le rapprochement se fait compte par compte : choisir un compte": "Der Abgleich erfolgt Konto für Konto: ein Konto wählen",
+    "Libellé ou notes": "Bezeichnung oder Notizen",
+    "Nouveau budget": "Neues Budget",
+    "Ordonner par ordre alphabétique": "Alphabetisch sortieren",
+    "Ordre alphabétique ; ▲ / ▼ pour choisir un autre ordre, repris dans toutes les listes de comptes.": "Alphabetische Reihenfolge; ▲ / ▼ für eine andere Reihenfolge, die in allen Kontolisten gilt.",
+    "Ordre personnalisé (▲ / ▼), repris dans toutes les listes de comptes.": "Eigene Reihenfolge (▲ / ▼), gilt in allen Kontolisten.",
+    "Paramètres du budget « {name} »": "Einstellungen des Budgets „{name}“",
+    "Rechercher dans tous les comptes": "In allen Konten suchen",
+    "Regrouper par rubrique": "Nach Kategorie gruppieren",
+    "Remettre les comptes dans l'ordre alphabétique ?": "Konten wieder alphabetisch sortieren?",
+    "Remplacer les montants saisis de « {name} » par ceux de l'échéancier ?": "Die eingegebenen Beträge von „{name}“ durch die der geplanten Buchungen ersetzen?",
+    "Remplir la ligne avec les montants des opérations planifiées de cette rubrique, mois par mois ({labels})": "Die Zeile Monat für Monat mit den Beträgen der geplanten Buchungen dieser Kategorie füllen ({labels})",
+    "Réinitialiser": "Zurücksetzen",
+    "Saisie des montants": "Beträge erfassen",
+    "Tous les comptes": "Alle Konten",
+    "Tous les comptes ({n}) · solde après chaque ligne : celui de son compte": "Alle Konten ({n}) · Saldo nach jeder Zeile: der ihres eigenen Kontos",
+    "Tous les tiers": "Alle Empfänger",
+    "Un budget suit un compte : après la création, la saisie des montants prévus par rubrique et par mois s'ouvre.": "Ein Budget gehört zu einem Konto: nach dem Anlegen öffnet sich die Erfassung der geplanten Beträge pro Kategorie und Monat.",
+    "tous-les-comptes": "alle-konten",
+    "{n} planification(s) sur {total}": "{n} geplante Buchung(en) von {total}",
     "Profil": "Profil",
     "Profils": "Profile",
     "Celui affiché dans la carte principale": "Das in der Hauptkarte angezeigte",
@@ -7323,6 +7753,30 @@ const I18N = {
     "Une opération peut avoir une date limite de paiement (facultative ; une planification peut la poser sur les opérations qu'elle génère, en jours après leur date). Tant qu'elle n'est pas pointée, elle est signalée en orange quelques jours avant (délai réglé dans les options de l'intégration), puis en rouge comme impayée une fois la date limite dépassée. La pointer fait disparaître l'alerte.": "Eine Buchung kann eine Zahlungsfrist haben (optional; eine geplante Buchung kann sie bei den von ihr erzeugten Buchungen setzen, in Tagen nach deren Datum). Solange sie nicht abgeglichen ist, wird sie einige Tage vorher orange markiert (Frist in den Optionen der Integration einstellbar), nach Ablauf der Zahlungsfrist dann rot als unbezahlt. Durch Abgleichen verschwindet die Warnung.",
   },
   es: {
+    "Aucune opération planifiée ne correspond aux filtres.": "Ninguna operación programada coincide con los filtros.",
+    "Auto": "Auto",
+    "Copier le budget « {name} »": "Copiar el presupuesto «{name}»",
+    "Le nouveau budget reprend le compte et les montants prévus de « {name} », décalés sur ses propres mois.": "El nuevo presupuesto toma la cuenta y los importes previstos de «{name}», desplazados a sus propios meses.",
+    "Le rapprochement se fait compte par compte : choisir un compte": "La conciliación se hace cuenta por cuenta: elige una cuenta",
+    "Libellé ou notes": "Concepto o notas",
+    "Nouveau budget": "Nuevo presupuesto",
+    "Ordonner par ordre alphabétique": "Ordenar alfabéticamente",
+    "Ordre alphabétique ; ▲ / ▼ pour choisir un autre ordre, repris dans toutes les listes de comptes.": "Orden alfabético; ▲ / ▼ para elegir otro orden, usado en todas las listas de cuentas.",
+    "Ordre personnalisé (▲ / ▼), repris dans toutes les listes de comptes.": "Orden personalizado (▲ / ▼), usado en todas las listas de cuentas.",
+    "Paramètres du budget « {name} »": "Ajustes del presupuesto «{name}»",
+    "Rechercher dans tous les comptes": "Buscar en todas las cuentas",
+    "Regrouper par rubrique": "Agrupar por categoría",
+    "Remettre les comptes dans l'ordre alphabétique ?": "¿Volver a ordenar las cuentas alfabéticamente?",
+    "Remplacer les montants saisis de « {name} » par ceux de l'échéancier ?": "¿Reemplazar los importes introducidos de «{name}» por los de las operaciones programadas?",
+    "Remplir la ligne avec les montants des opérations planifiées de cette rubrique, mois par mois ({labels})": "Rellenar la fila con los importes de las operaciones programadas de esta categoría, mes a mes ({labels})",
+    "Réinitialiser": "Restablecer",
+    "Saisie des montants": "Introducción de importes",
+    "Tous les comptes": "Todas las cuentas",
+    "Tous les comptes ({n}) · solde après chaque ligne : celui de son compte": "Todas las cuentas ({n}) · saldo tras cada línea: el de su propia cuenta",
+    "Tous les tiers": "Todos los beneficiarios",
+    "Un budget suit un compte : après la création, la saisie des montants prévus par rubrique et par mois s'ouvre.": "Un presupuesto sigue una cuenta: tras crearlo, se abre la introducción de importes previstos por categoría y por mes.",
+    "tous-les-comptes": "todas-las-cuentas",
+    "{n} planification(s) sur {total}": "{n} operación(es) programada(s) de {total}",
     "Profil": "Perfil",
     "Profils": "Perfiles",
     "Celui affiché dans la carte principale": "El que se muestra en la tarjeta principal",

@@ -111,12 +111,12 @@ If the cards don't show up in the picker after installing or updating, force-rel
 | Tab (`sections` key) | Content |
 |---|---|
 | `dashboard` | Balances of every account, budget of the current month |
-| `transactions` | Transactions of an account with running balance; filters (savable as default); add, edit, split, transfer; clear (☐/☑) and reconcile (🔓/🔒) in one click; a reconciliation helper highlights the transaction that explains a balance gap; attach a receipt (a link, or a file kept by the server) to a transaction, opened in one click (📎); an optional payment due date, with unpaid transactions flagged in red and those due soon in orange — see [Payment due dates](#payment-due-dates); tick several transactions (Shift+click for a range) to change their category, class, payee or status (cleared, reconciled) at once; download the displayed list as CSV |
-| `accounts` | Accounts (checking, savings, card, cash…), currency, opening balance, closing, one default account |
+| `transactions` | Transactions of an account with running balance; filters (savable as default); add, edit, split, transfer; clear (☐/☑) and reconcile (🔓/🔒) in one click; a reconciliation helper highlights the transaction that explains a balance gap; attach a receipt (a link, or a file kept by the server) to a transaction, opened in one click (📎); an optional payment due date, with unpaid transactions flagged in red and those due soon in orange — see [Payment due dates](#payment-due-dates); tick several transactions (Shift+click for a range) to change their category, class, payee or status (cleared, reconciled) at once; download the displayed list as CSV; search all accounts of the profile at once |
+| `accounts` | Accounts (checking, savings, card, cash…), currency, opening balance, closing, one default account; alphabetical order by default, or your own order (▲/▼), used in every account list |
 | `categories` / `tags` | Category tree (income / expense / savings) and classes, a second axis for analysis — see [Categories and classes](#categories-and-classes) |
 | `payees` | Payees with default category |
-| `budgets` | Monthly budget per account: planned vs actual, variance, copy from a previous budget |
-| `recurrences` | Scheduled transactions (periodic or instalment plans), upcoming occurrences, automatic generation |
+| `budgets` | Monthly budget per account: planned vs actual, variance, copy from a previous budget; an **Auto** button fills a category's months from its scheduled transactions |
+| `recurrences` | Scheduled transactions (periodic or instalment plans), upcoming occurrences, automatic generation; grouped by category, filters by account, category, payee and description |
 | `shares` | Shared expenses of a group (holidays…): who pays next, who owes whom at the end |
 | `help` | In-app help: getting started, clearing vs reconciling (with a worked example), concepts, categories vs classes, schedules, budgets, shared expenses |
 
@@ -157,7 +157,7 @@ balances_emphasis:   # optional: highlighted balances
 | `custom:my-bank-entry-card` | `account_id`, `fields` — quick entry, pre-filled from the payee; an "All fields" button shows the hidden fields |
 | `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — budget adherence month by month (actual / planned in %, one line per type, 100 % dashed); months outside the chosen budget come from another budget of the same account |
-| `custom:my-bank-balance-history-card` | `account_ids`, `period` — balance history (line chart) of one or more accounts, same currency; one card = one chart, compose several cards to separate accounts of different scale or currency |
+| `custom:my-bank-balance-history-card` | `account_ids`, `period` — balance history (line chart) of one or more accounts, same currency; one card = one chart, compose several cards to separate accounts of different scale or currency; value axis with an emphasised zero line, end balance in the legend, hover (or tap) to read every account's balance on that day |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — upcoming entered transactions (dated after today) and occurrences not yet entered (same green / red, lighter), by week or by month depending on the horizon; income above the axis, expenses below, label = balance of the period |
 | `custom:my-bank-category-spending-card` | `account_ids`, `period` — spending by category (bars), the highest amount is 100 % |
 | `custom:my-bank-share-card` | — shared expenses |

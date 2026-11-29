@@ -111,12 +111,12 @@ Wenn die Karten nach einer Installation oder einem Update nicht in der Auswahl e
 | Reiter (Schlüssel `sections`) | Inhalt |
 |---|---|
 | `dashboard` | Kontostände aller Konten, Budget des laufenden Monats |
-| `transactions` | Buchungen eines Kontos mit laufendem Kontostand; Filter (als Standard speicherbar); Hinzufügen, Bearbeiten, Aufteilen, Umbuchen; Abgleichen (☐/☑) und Abstimmen (🔓/🔒) mit einem Klick; eine Abstimmungshilfe hebt die Buchung hervor, die eine Saldodifferenz erklärt; einen Beleg (Link oder vom Server gespeicherte Datei) mit einer Buchung verknüpfen, mit einem Klick zu öffnen (📎); eine optionale Zahlungsfrist, unbezahlte Buchungen rot und bald fällige orange markiert — siehe [Zahlungsfristen](#zahlungsfristen); mehrere Buchungen ankreuzen (Umschalt+Klick für einen Bereich), um Kategorie, Klasse, Empfänger oder Status (abgeglichen, abgestimmt) auf einmal zu ändern; angezeigte Liste als CSV herunterladen |
-| `accounts` | Konten (Girokonto, Sparkonto, Karte, Bargeld…), Währung, Anfangssaldo, Schließung, ein Standardkonto |
+| `transactions` | Buchungen eines Kontos mit laufendem Kontostand; Filter (als Standard speicherbar); Hinzufügen, Bearbeiten, Aufteilen, Umbuchen; Abgleichen (☐/☑) und Abstimmen (🔓/🔒) mit einem Klick; eine Abstimmungshilfe hebt die Buchung hervor, die eine Saldodifferenz erklärt; einen Beleg (Link oder vom Server gespeicherte Datei) mit einer Buchung verknüpfen, mit einem Klick zu öffnen (📎); eine optionale Zahlungsfrist, unbezahlte Buchungen rot und bald fällige orange markiert — siehe [Zahlungsfristen](#zahlungsfristen); mehrere Buchungen ankreuzen (Umschalt+Klick für einen Bereich), um Kategorie, Klasse, Empfänger oder Status (abgeglichen, abgestimmt) auf einmal zu ändern; angezeigte Liste als CSV herunterladen; Suche in allen Konten des Profils auf einmal |
+| `accounts` | Konten (Girokonto, Sparkonto, Karte, Bargeld…), Währung, Anfangssaldo, Schließung, ein Standardkonto; standardmäßig alphabetisch oder in eigener Reihenfolge (▲/▼), die in allen Kontolisten gilt |
 | `categories` / `tags` | Kategorienbaum (Einnahmen / Ausgaben / Sparen) und Klassen, eine zweite Achse für Auswertungen — siehe [Kategorien und Klassen](#kategorien-und-klassen) |
 | `payees` | Empfänger mit Standardkategorie |
-| `budgets` | Monatsbudget pro Konto: geplant / tatsächlich, Abweichung, Kopie eines früheren Budgets |
-| `recurrences` | Daueraufträge (periodisch oder Ratenpläne), anstehende Ausführungen, automatische Erzeugung |
+| `budgets` | Monatsbudget pro Konto: geplant / tatsächlich, Abweichung, Kopie eines früheren Budgets; eine **Auto**-Schaltfläche füllt die Monate einer Kategorie aus ihren geplanten Buchungen |
+| `recurrences` | Daueraufträge (periodisch oder Ratenpläne), anstehende Ausführungen, automatische Erzeugung; nach Kategorie gruppiert, Filter nach Konto, Kategorie, Empfänger und Bezeichnung |
 | `shares` | Geteilte Ausgaben einer Gruppe (Urlaub…): wer als Nächstes zahlt, wer wem am Ende wie viel schuldet |
 | `help` | Integrierte Hilfe: erste Schritte, Abgleich vs. Abstimmung (mit Praxisbeispiel), Konzepte, Kategorien vs. Klassen, Daueraufträge, Budgets, geteilte Ausgaben |
 
@@ -157,7 +157,7 @@ balances_emphasis:   # optional: hervorgehobene Salden
 | `custom:my-bank-entry-card` | `account_id`, `fields` — Schnellerfassung, vorausgefüllt anhand des Empfängers; die Schaltfläche „Alle Felder“ zeigt die ausgeblendeten Felder |
 | `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — Budgeteinhaltung Monat für Monat (Ist / Plan in %, eine Linie pro Art, 100 % gestrichelt); Monate außerhalb des gewählten Budgets stammen aus einem anderen Budget desselben Kontos |
-| `custom:my-bank-balance-history-card` | `account_ids`, `period` — Kontostandsverlauf (Linie) eines oder mehrerer Konten, gleiche Währung; eine Karte = ein Diagramm, mehrere Karten kombinieren, um Konten unterschiedlicher Größenordnung oder Währung zu trennen |
+| `custom:my-bank-balance-history-card` | `account_ids`, `period` — Kontostandsverlauf (Linie) eines oder mehrerer Konten, gleiche Währung; eine Karte = ein Diagramm, mehrere Karten kombinieren, um Konten unterschiedlicher Größenordnung oder Währung zu trennen; Betragsachse mit hervorgehobener Nulllinie, Endsaldo in der Legende, Überfahren (oder Tippen) zeigt den Saldo jedes Kontos an diesem Tag |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — bereits erfasste Buchungen (nach heute datiert) und noch nicht erfasste Ausführungen (gleiches Grün / Rot, heller), je nach Zeitraum pro Woche oder pro Monat; Einnahmen über der Achse, Ausgaben darunter, Beschriftung = Saldo des Zeitraums |
 | `custom:my-bank-category-spending-card` | `account_ids`, `period` — Ausgaben nach Kategorie (Balken), der höchste Betrag entspricht 100 % |
 | `custom:my-bank-share-card` | — geteilte Ausgaben |
