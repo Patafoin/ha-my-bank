@@ -23,7 +23,7 @@ My Bank consta de dos partes:
 | **My Bank API** | El servidor: almacena tus datos en una base de datos SQLite local, calcula saldos y presupuestos, genera movimientos programados y crea una copia de seguridad cada noche | **Aplicación** de Home Assistant (antes, *complemento*; Home Assistant OS / Supervised) o un contenedor **Docker** |
 | **My Bank** (este repositorio) | La integración y sus tarjetas Lovelace: sensores, servicios e interfaz de usuario | **Marketplace (HACS)** |
 
-La integración es un cliente ligero: todas las reglas (saldos, bloqueo de movimientos conciliados, cálculos de presupuestos…) están en el servidor. Tus datos nunca salen de tu red.
+La integración es un cliente ligero: todas las reglas (saldos, contrapartidas de las transferencias, cálculos de presupuestos…) están en el servidor. Tus datos nunca salen de tu red.
 
 ## Requisitos
 
@@ -111,7 +111,7 @@ Si las tarjetas no aparecen en el selector después de instalar o actualizar, fu
 | Pestaña (clave `sections`) | Contenido |
 |---|---|
 | `dashboard` | Saldos de todas las cuentas y presupuesto del mes actual |
-| `transactions` | Movimientos de una cuenta con saldo acumulado; filtros (que se pueden guardar como predeterminados); añadir, editar, desglosar y transferir; liquidar (☐/☑) y conciliar (🔓/🔒) con un clic; un asistente de conciliación destaca el movimiento que explica una diferencia de saldo; adjuntar un justificante (un enlace, o un archivo guardado por el servidor) a un movimiento, que se abre con un clic (📎); una fecha límite de pago opcional, con los movimientos impagados marcados en rojo y los que vencen pronto en naranja — ver [Fechas límite de pago](#fechas-límite-de-pago); marcar varios movimientos (Mayús+clic para un rango) para cambiar a la vez su categoría, clase, beneficiario o estado (liquidado, conciliado); descargar la lista mostrada en CSV; búsqueda en todas las cuentas del perfil a la vez |
+| `transactions` | Movimientos de una cuenta con saldo acumulado; filtros (que se pueden guardar como predeterminados); añadir, editar, desglosar y transferir; liquidar (☐/☑) y conciliar (🔓/🔒) con un clic; un asistente de conciliación (todas las fechas, solo movimientos no conciliados) destaca el movimiento que explica una diferencia de saldo, y en rojo uno liquidado probablemente registrado con el signo contrario (gasto registrado como ingreso o al revés); adjuntar un justificante (un enlace, o un archivo guardado por el servidor) a un movimiento, que se abre con un clic (📎); una fecha límite de pago opcional, con los movimientos impagados marcados en rojo y los que vencen pronto en naranja — ver [Fechas límite de pago](#fechas-límite-de-pago); marcar varios movimientos (Mayús+clic para un rango) para cambiar a la vez su categoría, clase, beneficiario o estado (liquidado, conciliado); descargar la lista mostrada en CSV; búsqueda en todas las cuentas del perfil a la vez |
 | `accounts` | Cuentas (corriente, ahorro, tarjeta, efectivo…), moneda, saldo inicial, cierre, una cuenta predeterminada; orden alfabético por defecto, u orden propio (▲/▼), usado en todas las listas de cuentas |
 | `categories` / `tags` | Árbol de categorías (ingresos / gastos / ahorro) y clases, un segundo eje de análisis; consulta [Categorías y clases](#categorías-y-clases) |
 | `payees` | Beneficiarios con categoría predeterminada |

@@ -23,7 +23,7 @@ My Bank se compose de deux parties :
 | **My Bank API** | Le serveur : stocke vos données dans une base SQLite locale, calcule les soldes et les budgets, génère les opérations planifiées, se sauvegarde chaque nuit | **Application** Home Assistant (anciennement *add-on* ou module complémentaire ; Home Assistant OS / Supervised), ou conteneur **Docker** |
 | **My Bank** (ce dépôt) | L'intégration et ses cartes Lovelace : capteurs, services et interface utilisateur | **Marketplace (HACS)** |
 
-L'intégration est un client léger : toutes les règles (soldes, verrouillage des opérations rapprochées, calculs de budget…) sont dans le serveur. Vos données ne quittent jamais votre réseau.
+L'intégration est un client léger : toutes les règles (soldes, jumelles des virements, calculs de budget…) sont dans le serveur. Vos données ne quittent jamais votre réseau.
 
 ## Prérequis
 
@@ -111,7 +111,7 @@ Si les cartes n'apparaissent pas dans le sélecteur après une installation ou u
 | Onglet (clé `sections`) | Contenu |
 |---|---|
 | `dashboard` | Soldes de tous les comptes, budget du mois en cours |
-| `transactions` | Opérations d'un compte avec solde progressif ; filtres (enregistrables par défaut) ; ajout, modification, ventilation, virement ; pointage (☐/☑) et rapprochement (🔓/🔒) en un clic ; une aide au rapprochement surligne l'opération qui explique un écart de solde ; lier un justificatif (lien ou fichier conservé par le serveur) à une opération, ouvert en un clic (📎) ; une date limite de paiement facultative, les opérations impayées signalées en rouge et celles à payer bientôt en orange — voir [Dates limites de paiement](#dates-limites-de-paiement) ; cocher plusieurs opérations (Maj+clic pour une plage) pour changer d'un coup leur rubrique, leur classe, leur tiers ou leur état (pointée, rapprochée) ; télécharger la liste affichée en CSV ; recherche dans tous les comptes du profil à la fois |
+| `transactions` | Opérations d'un compte avec solde progressif ; filtres (enregistrables par défaut) ; ajout, modification, ventilation, virement ; pointage (☐/☑) et rapprochement (🔓/🔒) en un clic ; une aide au rapprochement (toutes dates, opérations non rapprochées) surligne l'opération qui explique un écart de solde, et en rouge une opération pointée probablement saisie dans le mauvais sens (dépense saisie en recette ou l'inverse) ; lier un justificatif (lien ou fichier conservé par le serveur) à une opération, ouvert en un clic (📎) ; une date limite de paiement facultative, les opérations impayées signalées en rouge et celles à payer bientôt en orange — voir [Dates limites de paiement](#dates-limites-de-paiement) ; cocher plusieurs opérations (Maj+clic pour une plage) pour changer d'un coup leur rubrique, leur classe, leur tiers ou leur état (pointée, rapprochée) ; télécharger la liste affichée en CSV ; recherche dans tous les comptes du profil à la fois |
 | `accounts` | Comptes (courant, épargne, carte, espèces…), devise, solde initial, clôture, un compte par défaut ; ordre alphabétique par défaut, ou ordre personnalisé (▲/▼), repris dans toutes les listes de comptes |
 | `categories` / `tags` | Arborescence des rubriques (recettes / dépenses / épargne) et classes, un second axe d'analyse — voir [Rubriques et classes](#rubriques-et-classes) |
 | `payees` | Tiers avec catégorie par défaut |

@@ -23,7 +23,7 @@ My Bank comes in two parts:
 | **My Bank API** | The server: stores your data in a local SQLite database, computes balances and budgets, generates scheduled transactions, backs itself up every night | Home Assistant **app** (formerly *add-on*; Home Assistant OS / Supervised), or a **Docker** container |
 | **My Bank** (this repository) | The integration and its Lovelace cards: sensors, services, and the user interface | **Marketplace (HACS)** |
 
-The integration is a thin client: every rule (balances, locking of reconciled transactions, budget computations…) lives in the server. Your data never leaves your network.
+The integration is a thin client: every rule (balances, transfer legs, budget computations…) lives in the server. Your data never leaves your network.
 
 ## Requirements
 
@@ -111,7 +111,7 @@ If the cards don't show up in the picker after installing or updating, force-rel
 | Tab (`sections` key) | Content |
 |---|---|
 | `dashboard` | Balances of every account, budget of the current month |
-| `transactions` | Transactions of an account with running balance; filters (savable as default); add, edit, split, transfer; clear (☐/☑) and reconcile (🔓/🔒) in one click; a reconciliation helper highlights the transaction that explains a balance gap; attach a receipt (a link, or a file kept by the server) to a transaction, opened in one click (📎); an optional payment due date, with unpaid transactions flagged in red and those due soon in orange — see [Payment due dates](#payment-due-dates); tick several transactions (Shift+click for a range) to change their category, class, payee or status (cleared, reconciled) at once; download the displayed list as CSV; search all accounts of the profile at once |
+| `transactions` | Transactions of an account with running balance; filters (savable as default); add, edit, split, transfer; clear (☐/☑) and reconcile (🔓/🔒) in one click; a reconciliation helper (all dates, unreconciled transactions only) highlights the transaction that explains a balance gap, and in red a cleared one probably entered the wrong way round (expense entered as income or vice versa); attach a receipt (a link, or a file kept by the server) to a transaction, opened in one click (📎); an optional payment due date, with unpaid transactions flagged in red and those due soon in orange — see [Payment due dates](#payment-due-dates); tick several transactions (Shift+click for a range) to change their category, class, payee or status (cleared, reconciled) at once; download the displayed list as CSV; search all accounts of the profile at once |
 | `accounts` | Accounts (checking, savings, card, cash…), currency, opening balance, closing, one default account; alphabetical order by default, or your own order (▲/▼), used in every account list |
 | `categories` / `tags` | Category tree (income / expense / savings) and classes, a second axis for analysis — see [Categories and classes](#categories-and-classes) |
 | `payees` | Payees with default category |

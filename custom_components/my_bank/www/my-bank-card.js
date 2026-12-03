@@ -1,7 +1,7 @@
 /**
  * My Bank card — thin UI over the my_bank services, which relay My Bank API.
- * No business rule here (balances, transfer legs, locking of reconciled
- * transactions, tree rules all live in the API): every read and write is a
+ * No business rule here (balances, transfer legs, the deletion lock on
+ * reconciled transactions, tree rules all live in the API): every read and write is a
  * my_bank.* service call. Configurable per instance via `sections`.
  */
 
@@ -85,6 +85,7 @@ const RANGES = [
   { key: "3months", get label() { return t("3 derniers mois"); } },
   { key: "12months", get label() { return t("12 derniers mois"); } },
   { key: "year", get label() { return t("Année en cours"); } },
+  { key: "all", get label() { return t("Toutes les dates"); } }, // aucune borne : tout l'historique du compte
   { key: "custom", get label() { return t("Plage de dates…"); } },
 ];
 const MAX_INSTALLMENTS = 400; // limite de l'API pour un échéancier (plus de 30 ans de mensualités)
@@ -524,6 +525,8 @@ const STYLE = `
   .tx-recon .recon-diff { font-size: 14px; font-weight: 600; }
   .tx-recon .recon-ok { color: var(--success-color, #43a047); }
   .tx-row.recon-match { border-left: 4px solid var(--warning-color, #ffa600); background: rgba(var(--rgb-warning-color, 255, 166, 0), 0.12); }
+  .tx-row.recon-sign { border-left: 4px solid var(--error-color, #db4437); background: rgba(var(--rgb-error-color, 219, 68, 55), 0.12); }
+  .tx-recon .recon-sign-hint { color: var(--error-color, #db4437); font-weight: 500; }
   .panel-title { flex-basis: 100%; margin: 0 0 4px; padding-bottom: 8px; font-size: 13px; font-weight: 700; color: var(--primary-text-color); border-bottom: 2px solid var(--divider-color); }
   form.entity-form .panel-title { grid-column: 1 / -1; }
   form.entity-form .form-intro { grid-column: 1 / -1; margin: 0 0 4px; }
@@ -1623,7 +1626,7 @@ class MyBankCard extends HTMLElement {
       if (this._txStart && this._txEnd && this._txStart > this._txEnd) this._txEnd = "";
       if (this._txStart) query.start = this._txStart;
       if (this._txEnd) query.end = this._txEnd;
-    } else {
+    } else if (this._txRange !== "all") {
       query.start = this._rangeStart(this._txRange);
       if (this._txRange === "month_strict") query.end = monthEndIso();
     }
@@ -1720,13 +1723,13 @@ class MyBankCard extends HTMLElement {
     // Rapprochement : filtre sur les opérations non rapprochées, et compare le solde saisi (site bancaire)
     // au solde rapproché de l'intégration pour repérer l'opération en trop ou manquante.
     // La période affichée est mémorisée à l'entrée et rétablie à la sortie ; pendant le rapprochement,
-    // mois en cours strict (les opérations du mois suivant, déjà saisies, ne sont pas sur le relevé).
+    // toutes les dates : une opération non rapprochée d'un mois passé (ou saisie en avance) doit rester visible.
     this._bodyEl.querySelector(".tx-recon-btn").addEventListener("click", () => {
       this._txRecon = !this._txRecon;
       this._txFilters.reconciled = this._txRecon ? "no" : "";
       if (this._txRecon) {
         this._txReconSaved = { range: this._txRange, start: this._txStart || "", end: this._txEnd || "" };
-        this._txRange = "month_strict";
+        this._txRange = "all";
       } else if (this._txReconSaved) {
         this._txRange = this._txReconSaved.range;
         this._txStart = this._txReconSaved.start;
@@ -2096,12 +2099,17 @@ class MyBankCard extends HTMLElement {
   }
 
   // Rapprochement : écart entre le solde saisi (site bancaire) et le solde banque (pointé) de l'intégration ;
-  // l'opération visible dont le montant (en valeur absolue) comble cet écart est mise en évidence.
+  // l'opération visible dont le montant (en valeur absolue) comble cet écart est mise en évidence. Une opération
+  // pointée saisie dans le mauvais sens (recette au lieu de dépense ou l'inverse) fausse le solde pointé du double
+  // de son montant : celle dont le double, retourné, donne exactement l'écart est signalée à part (« sens inversé ? »).
   _paintRecon() {
     const box = this._bodyEl.querySelector(".tx-recon");
     if (!box) return;
     const list = this._bodyEl.querySelector(".tx-list");
-    list.querySelectorAll(".tx-row.recon-match").forEach((el) => el.classList.remove("recon-match"));
+    list.querySelectorAll(".tx-row.recon-match, .tx-row.recon-sign").forEach((el) => {
+      el.classList.remove("recon-match", "recon-sign");
+      el.removeAttribute("title");
+    });
     const diffEl = box.querySelector(".recon-diff");
     const account = this._lookups.account.get(this._txAccountId);
     const raw = box.querySelector('[name="reconBalance"]').value;
@@ -2116,11 +2124,23 @@ class MyBankCard extends HTMLElement {
       return;
     }
     const diff = diffCents / 100;
-    diffEl.textContent = t("Écart : {diff}", { diff: (diff > 0 ? "+" : "") + fmtMoney(diff, account.currency) });
-    list.querySelectorAll(".tx-row").forEach((row) => {
+    let signCount = 0;
+    list.querySelectorAll(".tx-row[data-id]").forEach((row) => {
       const tx = this._txItems.get(Number(row.dataset.id));
-      if (tx && Math.abs(Math.round(Number(tx.amount) * 100)) === Math.abs(diffCents)) row.classList.add("recon-match");
+      if (!tx) return;
+      const cents = Math.round(Number(tx.amount) * 100);
+      if (Math.abs(cents) === Math.abs(diffCents)) row.classList.add("recon-match");
+      // pointée (donc dans le solde banque) et de sens contraire à l'écart : la retourner le comble exactement
+      else if (tx.state >= 1 && cents !== 0 && -2 * cents === diffCents) {
+        row.classList.add("recon-sign");
+        row.title = t("Saisie dans le mauvais sens ? La retourner comblerait l'écart.");
+        signCount += 1;
+      }
     });
+    const text = t("Écart : {diff}", { diff: (diff > 0 ? "+" : "") + fmtMoney(diff, account.currency) });
+    diffEl.innerHTML = esc(text) + (signCount
+      ? ` <span class="recon-sign-hint">${esc(t("— {n} opération(s) peut-être saisie(s) dans le mauvais sens (en rouge)", { n: signCount }))}</span>`
+      : "");
   }
 
   _paintSummary(account) {
@@ -2582,6 +2602,13 @@ class MyBankCard extends HTMLElement {
       let service;
       let payload;
       if (tx) {
+        // Une opération rapprochée reste modifiable (API 0.13.0+) ; changer ce qui compte dans les soldes
+        // (montant, date, répartition d'une ventilation) déplace son solde rapproché : on le dit avant.
+        const amountsOf = (splits) => splits.map((s) => Number(s.amount).toFixed(2)).join("|");
+        const balanceChange = Number(signed) !== Number(tx.amount) || common.date !== tx.date
+          || (analytic.splits && amountsOf(analytic.splits) !== amountsOf(tx.splits));
+        if (tx.state === 2 && state === 2 && balanceChange
+          && !confirm(t("Opération rapprochée : modifier son montant ou sa date change le solde rapproché. Continuer ?"))) return;
         service = "update_transaction";
         payload = { transaction_id: tx.id, amount: signed, state, due_date: dueDate, ...common, ...analytic };
         if (!isTransfer) {
@@ -7043,6 +7070,10 @@ const I18N = {
     "Écart": "Variance",
     "Écart : {diff}": "Difference: {diff}",
     "Écart nul : tout est rapproché.": "No difference: everything is reconciled.",
+    "Toutes les dates": "All dates",
+    "Saisie dans le mauvais sens ? La retourner comblerait l'écart.": "Entered the wrong way round? Flipping it would close the gap.",
+    "— {n} opération(s) peut-être saisie(s) dans le mauvais sens (en rouge)": "— {n} transaction(s) possibly entered the wrong way round (in red)",
+    "Opération rapprochée : modifier son montant ou sa date change le solde rapproché. Continuer ?": "Reconciled transaction: changing its amount or date changes the reconciled balance. Continue?",
     "Écart positif = favorable (moins dépensé, plus reçu ou épargné). Montants des rubriques parentes, sous-rubriques comprises. ▾ / ▸ replie ou déplie une rubrique.": "Positive variance = favourable (less spent, more received or saved). Parent category amounts include their subcategories. ▾ / ▸ collapses or expands a category.",
     "Échéance {n} : montant invalide (saisir un montant positif ; le type indique le sens).": "Occurrence {n}: invalid amount (enter a positive amount; the type gives the direction).",
     "Échéance {n} : sa date ({date}) précède celle de l'échéance {prev}.": "Occurrence {n}: its date ({date}) is before that of occurrence {prev}.",
@@ -7645,6 +7676,10 @@ const I18N = {
     "Écart": "Abweichung",
     "Écart : {diff}": "Differenz: {diff}",
     "Écart nul : tout est rapproché.": "Keine Differenz: alles ist abgestimmt.",
+    "Toutes les dates": "Alle Daten",
+    "Saisie dans le mauvais sens ? La retourner comblerait l'écart.": "Mit falschem Vorzeichen erfasst? Umkehren würde die Differenz ausgleichen.",
+    "— {n} opération(s) peut-être saisie(s) dans le mauvais sens (en rouge)": "— {n} Buchung(en) möglicherweise mit falschem Vorzeichen erfasst (rot)",
+    "Opération rapprochée : modifier son montant ou sa date change le solde rapproché. Continuer ?": "Abgestimmte Buchung: Betrag oder Datum zu ändern ändert den abgestimmten Saldo. Fortfahren?",
     "Écart positif = favorable (moins dépensé, plus reçu ou épargné). Montants des rubriques parentes, sous-rubriques comprises. ▾ / ▸ replie ou déplie une rubrique.": "Positive Abweichung = günstig (weniger ausgegeben, mehr erhalten oder gespart). Beträge übergeordneter Kategorien enthalten die Unterkategorien. ▾ / ▸ klappt eine Kategorie zu oder auf.",
     "Échéance {n} : montant invalide (saisir un montant positif ; le type indique le sens).": "Ausführung {n}: ungültiger Betrag (positiven Betrag eingeben; die Art bestimmt die Richtung).",
     "Échéance {n} : sa date ({date}) précède celle de l'échéance {prev}.": "Ausführung {n}: ihr Datum ({date}) liegt vor dem von Ausführung {prev}.",
@@ -8247,6 +8282,10 @@ const I18N = {
     "Écart": "Desviación",
     "Écart : {diff}": "Diferencia: {diff}",
     "Écart nul : tout est rapproché.": "Diferencia cero: todo está conciliado.",
+    "Toutes les dates": "Todas las fechas",
+    "Saisie dans le mauvais sens ? La retourner comblerait l'écart.": "¿Registrada con el signo contrario? Invertirla cerraría la diferencia.",
+    "— {n} opération(s) peut-être saisie(s) dans le mauvais sens (en rouge)": "— {n} operación(es) posiblemente registrada(s) con el signo contrario (en rojo)",
+    "Opération rapprochée : modifier son montant ou sa date change le solde rapproché. Continuer ?": "Operación conciliada: cambiar su importe o su fecha cambia el saldo conciliado. ¿Continuar?",
     "Écart positif = favorable (moins dépensé, plus reçu ou épargné). Montants des rubriques parentes, sous-rubriques comprises. ▾ / ▸ replie ou déplie une rubrique.": "Una desviación positiva es favorable (menos gastos, más ingresos o más ahorro). Los importes de las categorías principales incluyen sus subcategorías. ▾ / ▸ contrae o despliega una categoría.",
     "Échéance {n} : montant invalide (saisir un montant positif ; le type indique le sens).": "Vencimiento {n}: importe no válido (introduce un importe positivo; el tipo indica el sentido).",
     "Échéance {n} : sa date ({date}) précède celle de l'échéance {prev}.": "Vencimiento {n}: su fecha ({date}) es anterior a la del vencimiento {prev}.",

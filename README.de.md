@@ -23,7 +23,7 @@ My Bank besteht aus zwei Teilen:
 | **My Bank API** | Der Server: speichert Ihre Daten in einer lokalen SQLite-Datenbank, berechnet Kontostände und Budgets, erzeugt die Daueraufträge, sichert sich jede Nacht selbst | Home Assistant **App** (früher *Add-on*; Home Assistant OS / Supervised) oder **Docker**-Container |
 | **My Bank** (dieses Repository) | Die Integration und ihre Lovelace-Karten: Sensoren, Dienste und Benutzeroberfläche | **Marketplace (HACS)** |
 
-Die Integration ist ein schlanker Client: Alle Regeln (Kontostände, Sperre abgestimmter Buchungen, Budgetberechnungen…) liegen im Server. Ihre Daten verlassen nie Ihr Netzwerk.
+Die Integration ist ein schlanker Client: Alle Regeln (Kontostände, Gegenbuchungen von Umbuchungen, Budgetberechnungen…) liegen im Server. Ihre Daten verlassen nie Ihr Netzwerk.
 
 ## Voraussetzungen
 
@@ -111,7 +111,7 @@ Wenn die Karten nach einer Installation oder einem Update nicht in der Auswahl e
 | Reiter (Schlüssel `sections`) | Inhalt |
 |---|---|
 | `dashboard` | Kontostände aller Konten, Budget des laufenden Monats |
-| `transactions` | Buchungen eines Kontos mit laufendem Kontostand; Filter (als Standard speicherbar); Hinzufügen, Bearbeiten, Aufteilen, Umbuchen; Abgleichen (☐/☑) und Abstimmen (🔓/🔒) mit einem Klick; eine Abstimmungshilfe hebt die Buchung hervor, die eine Saldodifferenz erklärt; einen Beleg (Link oder vom Server gespeicherte Datei) mit einer Buchung verknüpfen, mit einem Klick zu öffnen (📎); eine optionale Zahlungsfrist, unbezahlte Buchungen rot und bald fällige orange markiert — siehe [Zahlungsfristen](#zahlungsfristen); mehrere Buchungen ankreuzen (Umschalt+Klick für einen Bereich), um Kategorie, Klasse, Empfänger oder Status (abgeglichen, abgestimmt) auf einmal zu ändern; angezeigte Liste als CSV herunterladen; Suche in allen Konten des Profils auf einmal |
+| `transactions` | Buchungen eines Kontos mit laufendem Kontostand; Filter (als Standard speicherbar); Hinzufügen, Bearbeiten, Aufteilen, Umbuchen; Abgleichen (☐/☑) und Abstimmen (🔓/🔒) mit einem Klick; eine Abstimmungshilfe (alle Daten, nur nicht abgestimmte Buchungen) hebt die Buchung hervor, die eine Saldodifferenz erklärt, und rot eine abgeglichene Buchung, die wahrscheinlich mit falschem Vorzeichen erfasst wurde (Ausgabe als Einnahme oder umgekehrt); einen Beleg (Link oder vom Server gespeicherte Datei) mit einer Buchung verknüpfen, mit einem Klick zu öffnen (📎); eine optionale Zahlungsfrist, unbezahlte Buchungen rot und bald fällige orange markiert — siehe [Zahlungsfristen](#zahlungsfristen); mehrere Buchungen ankreuzen (Umschalt+Klick für einen Bereich), um Kategorie, Klasse, Empfänger oder Status (abgeglichen, abgestimmt) auf einmal zu ändern; angezeigte Liste als CSV herunterladen; Suche in allen Konten des Profils auf einmal |
 | `accounts` | Konten (Girokonto, Sparkonto, Karte, Bargeld…), Währung, Anfangssaldo, Schließung, ein Standardkonto; standardmäßig alphabetisch oder in eigener Reihenfolge (▲/▼), die in allen Kontolisten gilt |
 | `categories` / `tags` | Kategorienbaum (Einnahmen / Ausgaben / Sparen) und Klassen, eine zweite Achse für Auswertungen — siehe [Kategorien und Klassen](#kategorien-und-klassen) |
 | `payees` | Empfänger mit Standardkategorie |
