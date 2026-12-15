@@ -1962,6 +1962,150 @@
           "description": "Nombre de jours avant le début du mois à partir duquel ses échéances sont saisies."
         }
       }
+    },
+    "adjust_balance": {
+      "name": "Ajuster le solde",
+      "description": "Enregistre une opération de l'écart entre le solde constaté (relevé, appli de la banque) et le solde calculé à une date. Rien n'est créé s'ils sont déjà égaux.",
+      "fields": {
+        "account_id": {
+          "name": "Compte",
+          "description": "Identifiant du compte."
+        },
+        "balance": {
+          "name": "Solde constaté",
+          "description": "Solde constaté à la banque à cette date."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date du solde (AAAA-MM-JJ) ; défaut : aujourd'hui."
+        },
+        "basis": {
+          "name": "Solde comparé",
+          "description": "Solde comparé au solde constaté : toutes les opérations, ou les pointées seulement."
+        },
+        "label": {
+          "name": "Libellé",
+          "description": "Libellé de l'ajustement ; défaut : « Ajustement de solde »."
+        },
+        "state": {
+          "name": "État",
+          "description": "État de l'opération d'ajustement (pointée par défaut)."
+        },
+        "category_id": {
+          "name": "Rubrique",
+          "description": "Identifiant de la rubrique de l'ajustement."
+        },
+        "payee_name": {
+          "name": "Tiers",
+          "description": "Tiers par son nom, créé s'il n'existe pas."
+        }
+      }
+    },
+    "preview_bank_import": {
+      "name": "Aperçu de l'import d'un relevé",
+      "description": "Lit un relevé bancaire (CSV, OFX, CAMT.053, MT940 ou QIF) et indique, ligne par ligne, ce que l'import ferait : nouvelle opération, déjà importée, ou rapprochée d'une opération saisie à la main. Rien n'est enregistré.",
+      "fields": {
+        "account_id": {
+          "name": "Compte",
+          "description": "Identifiant du compte."
+        },
+        "content_base64": {
+          "name": "Contenu du fichier",
+          "description": "Fichier du relevé, encodé en base64."
+        },
+        "filename": {
+          "name": "Nom du fichier",
+          "description": "Nom du fichier (aide à reconnaître le format)."
+        },
+        "format": {
+          "name": "Format",
+          "description": "Format du fichier ; reconnu automatiquement par défaut."
+        },
+        "csv": {
+          "name": "Colonnes CSV",
+          "description": "CSV seulement : quelle colonne contient quoi (delimiter, date_column, amount_column ou debit_column/credit_column, label_columns…). Défaut : la dernière utilisée pour ce compte, sinon devinée."
+        },
+        "match_days": {
+          "name": "Écart de dates (jours)",
+          "description": "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après, est prise pour la même opération. Défaut : le réglage d'import."
+        }
+      }
+    },
+    "import_bank_statement": {
+      "name": "Importer un relevé",
+      "description": "Importe un relevé bancaire dans un compte existant. Les lignes déjà importées sont ignorées ; une ligne qui correspond à une opération saisie à la main la complète au lieu d'en créer une seconde. Annulable.",
+      "fields": {
+        "account_id": {
+          "name": "Compte",
+          "description": "Identifiant du compte."
+        },
+        "content_base64": {
+          "name": "Contenu du fichier",
+          "description": "Fichier du relevé, encodé en base64."
+        },
+        "filename": {
+          "name": "Nom du fichier",
+          "description": "Nom du fichier (aide à reconnaître le format)."
+        },
+        "format": {
+          "name": "Format",
+          "description": "Format du fichier ; reconnu automatiquement par défaut."
+        },
+        "csv": {
+          "name": "Colonnes CSV",
+          "description": "CSV seulement : quelle colonne contient quoi (delimiter, date_column, amount_column ou debit_column/credit_column, label_columns…). Défaut : la dernière utilisée pour ce compte, sinon devinée."
+        },
+        "match_days": {
+          "name": "Écart de dates (jours)",
+          "description": "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après, est prise pour la même opération. Défaut : le réglage d'import."
+        },
+        "decisions": {
+          "name": "Choix par ligne",
+          "description": "Liste de (index, action : create|match|skip, transaction_id, payee_id ou payee_name, category_id, label) ; les lignes absentes suivent l'aperçu."
+        },
+        "state": {
+          "name": "État",
+          "description": "État des opérations créées (pointées par défaut : elles viennent de la banque)."
+        }
+      }
+    },
+    "list_import_batches": {
+      "name": "Lister les imports de relevés",
+      "description": "Renvoie les imports de relevés déjà faits, les plus récents d'abord.",
+      "fields": {
+        "account_id": {
+          "name": "Compte",
+          "description": "Seulement les imports de ce compte."
+        },
+        "limit": {
+          "name": "Limite",
+          "description": "Nombre maximal d'imports renvoyés."
+        }
+      }
+    },
+    "delete_import_batch": {
+      "name": "Annuler un import de relevé",
+      "description": "Annule un import : les opérations créées sont supprimées, celles qu'il a complétées retrouvent leur état d'avant. Refusé si l'une d'elles a été rapprochée depuis.",
+      "fields": {
+        "batch_id": {
+          "name": "Import",
+          "description": "Identifiant de l'import à annuler."
+        }
+      }
+    },
+    "get_import_settings": {
+      "name": "Lire les réglages d'import",
+      "description": "Renvoie les réglages de l'import de relevés."
+    },
+    "update_import_settings": {
+      "name": "Modifier les réglages d'import",
+      "description": "Modifie les réglages de l'import de relevés.",
+      "fields": {
+        "match_days": {
+          "name": "Écart de dates (jours)",
+          "description": "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après une ligne du relevé, est prise pour la même opération."
+        }
+      }
     }
   },
   "selector": {
@@ -2021,6 +2165,22 @@
         "none": "Aucun accès",
         "read": "Lecture seule",
         "write": "Lecture et écriture"
+      }
+    },
+    "balance_basis": {
+      "options": {
+        "total": "Toutes les opérations",
+        "pointed": "Pointées seulement"
+      }
+    },
+    "import_format": {
+      "options": {
+        "auto": "Automatique",
+        "csv": "CSV",
+        "ofx": "OFX / QFX",
+        "camt053": "CAMT.053 (ISO 20022)",
+        "mt940": "MT940",
+        "qif": "QIF"
       }
     }
   }

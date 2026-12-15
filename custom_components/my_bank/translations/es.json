@@ -1962,6 +1962,150 @@
           "description": "Número de días antes del inicio del mes a partir del cual se registran sus vencimientos."
         }
       }
+    },
+    "adjust_balance": {
+      "name": "Ajustar saldo",
+      "description": "Registra un movimiento por la diferencia entre el saldo real (extracto, app del banco) y el saldo calculado en una fecha. No se crea nada si ya coinciden.",
+      "fields": {
+        "account_id": {
+          "name": "Cuenta",
+          "description": "ID de la cuenta."
+        },
+        "balance": {
+          "name": "Saldo real",
+          "description": "Saldo que muestra el banco en esa fecha."
+        },
+        "date": {
+          "name": "Fecha",
+          "description": "Fecha del saldo (AAAA-MM-DD); por defecto: hoy."
+        },
+        "basis": {
+          "name": "Saldo comparado",
+          "description": "Saldo comparado con el real: todos los movimientos o solo los punteados."
+        },
+        "label": {
+          "name": "Concepto",
+          "description": "Concepto del ajuste; por defecto: «Ajuste de saldo»."
+        },
+        "state": {
+          "name": "Estado",
+          "description": "Estado del movimiento de ajuste (punteado por defecto)."
+        },
+        "category_id": {
+          "name": "Categoría",
+          "description": "ID de la categoría del ajuste."
+        },
+        "payee_name": {
+          "name": "Beneficiario",
+          "description": "Beneficiario por nombre; se crea si no existe."
+        }
+      }
+    },
+    "preview_bank_import": {
+      "name": "Vista previa de importación de extracto",
+      "description": "Lee un extracto bancario (CSV, OFX, CAMT.053, MT940 o QIF) e indica, línea por línea, qué haría la importación: nuevo, ya importado o asociado a un movimiento introducido a mano. No se guarda nada.",
+      "fields": {
+        "account_id": {
+          "name": "Cuenta",
+          "description": "ID de la cuenta."
+        },
+        "content_base64": {
+          "name": "Contenido del archivo",
+          "description": "Archivo del extracto, codificado en base64."
+        },
+        "filename": {
+          "name": "Nombre del archivo",
+          "description": "Nombre del archivo (ayuda a reconocer el formato)."
+        },
+        "format": {
+          "name": "Formato",
+          "description": "Formato del archivo; se detecta automáticamente por defecto."
+        },
+        "csv": {
+          "name": "Columnas CSV",
+          "description": "Solo CSV: qué columna contiene qué (delimiter, date_column, amount_column o debit_column/credit_column, label_columns…). Por defecto: la última usada en esta cuenta; si no, se deduce."
+        },
+        "match_days": {
+          "name": "Margen de fechas (días)",
+          "description": "Un movimiento introducido a mano con el mismo importe, hasta este número de días antes o después, se considera el mismo. Por defecto: el ajuste de importación."
+        }
+      }
+    },
+    "import_bank_statement": {
+      "name": "Importar extracto",
+      "description": "Importa un extracto bancario en una cuenta existente. Las líneas ya importadas se omiten; una línea que coincide con un movimiento introducido a mano lo completa en lugar de crear otro. Se puede deshacer.",
+      "fields": {
+        "account_id": {
+          "name": "Cuenta",
+          "description": "ID de la cuenta."
+        },
+        "content_base64": {
+          "name": "Contenido del archivo",
+          "description": "Archivo del extracto, codificado en base64."
+        },
+        "filename": {
+          "name": "Nombre del archivo",
+          "description": "Nombre del archivo (ayuda a reconocer el formato)."
+        },
+        "format": {
+          "name": "Formato",
+          "description": "Formato del archivo; se detecta automáticamente por defecto."
+        },
+        "csv": {
+          "name": "Columnas CSV",
+          "description": "Solo CSV: qué columna contiene qué (delimiter, date_column, amount_column o debit_column/credit_column, label_columns…). Por defecto: la última usada en esta cuenta; si no, se deduce."
+        },
+        "match_days": {
+          "name": "Margen de fechas (días)",
+          "description": "Un movimiento introducido a mano con el mismo importe, hasta este número de días antes o después, se considera el mismo. Por defecto: el ajuste de importación."
+        },
+        "decisions": {
+          "name": "Elección por línea",
+          "description": "Lista de (index, action: create|match|skip, transaction_id, payee_id o payee_name, category_id, label); las líneas no indicadas siguen la vista previa."
+        },
+        "state": {
+          "name": "Estado",
+          "description": "Estado de los movimientos creados (punteados por defecto: vienen del banco)."
+        }
+      }
+    },
+    "list_import_batches": {
+      "name": "Listar importaciones de extractos",
+      "description": "Devuelve las importaciones de extractos ya realizadas, las más recientes primero.",
+      "fields": {
+        "account_id": {
+          "name": "Cuenta",
+          "description": "Solo las importaciones de esta cuenta."
+        },
+        "limit": {
+          "name": "Límite",
+          "description": "Número máximo de importaciones devueltas."
+        }
+      }
+    },
+    "delete_import_batch": {
+      "name": "Deshacer importación de extracto",
+      "description": "Deshace una importación: los movimientos creados se eliminan y los completados vuelven a su estado anterior. Se rechaza si alguno se ha conciliado desde entonces.",
+      "fields": {
+        "batch_id": {
+          "name": "Importación",
+          "description": "ID de la importación que se deshace."
+        }
+      }
+    },
+    "get_import_settings": {
+      "name": "Leer ajustes de importación",
+      "description": "Devuelve los ajustes de la importación de extractos."
+    },
+    "update_import_settings": {
+      "name": "Modificar ajustes de importación",
+      "description": "Modifica los ajustes de la importación de extractos.",
+      "fields": {
+        "match_days": {
+          "name": "Margen de fechas (días)",
+          "description": "Un movimiento introducido a mano con el mismo importe, hasta este número de días antes o después de una línea del extracto, se considera el mismo."
+        }
+      }
     }
   },
   "selector": {
@@ -2021,6 +2165,22 @@
         "none": "Sin acceso",
         "read": "Solo lectura",
         "write": "Lectura y escritura"
+      }
+    },
+    "balance_basis": {
+      "options": {
+        "total": "Todos los movimientos",
+        "pointed": "Solo punteados"
+      }
+    },
+    "import_format": {
+      "options": {
+        "auto": "Automático",
+        "csv": "CSV",
+        "ofx": "OFX / QFX",
+        "camt053": "CAMT.053 (ISO 20022)",
+        "mt940": "MT940",
+        "qif": "QIF"
       }
     }
   }

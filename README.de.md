@@ -222,6 +222,24 @@ Solange sie nicht abgeglichen ist (☑), wird eine Buchung mit Zahlungsfrist mar
 
 Die Warnungen erscheinen auf der Saldokarte und den Kacheln der Übersicht (Anzahl und Summe pro Konto) sowie im Tab Buchungen: ein Banner listet die zu zahlenden Buchungen des Kontos, auch außerhalb des angezeigten Zeitraums, jede mit einer Schaltfläche zum Abgleichen, und die Zeilen erhalten ein farbiges Abzeichen. `my_bank.list_due_transactions` liefert dieselbe Liste für Automatisierungen (z. B. eine Erinnerungsbenachrichtigung). Erfordert My Bank API 0.10.0.
 
+## Kontoauszüge importieren
+
+**Importieren** im Reiter Buchungen liest einen von der Website der Bank heruntergeladenen Kontoauszug — CSV, OFX/QFX, CAMT.053, MT940 oder QIF — in das angezeigte Konto, so oft man will:
+
+- zuerst eine **Vorschau**, vor **Importieren** wird nichts gespeichert: jede Zeile ist neu, bereits importiert (übersprungen: ein überlappender Auszug erzeugt nie Duplikate) oder passt zu einer manuell erfassten Buchung — gleicher Betrag, höchstens wenige Tage Abstand (standardmäßig 7, im Import-Bereich einstellbar). Diese wird ergänzt und abgeglichen statt verdoppelt;
+- neue Zeilen kommen mit vorgeschlagenem **Empfänger und Kategorie**, nach den bereits importierten Buchungstexten der Bank (Zahlen wie Daten oder Rechnungsnummern werden ignoriert: `LASTSCHRIFT ACME ENERGIE RG 12345` wird im nächsten Monat als `… RG 67890` erkannt), sonst nach einem vorhandenen Empfänger, dessen Name im Text vorkommt. Man ändert sie in der Vorschau; Korrekturen werden beim nächsten Mal wiederverwendet;
+- derselbe Auszug, erneut in einem anderen Format importiert (erst OFX, dann CSV), wird ebenfalls erkannt: diese Zeilen erscheinen als bereits importiert und werden übersprungen, außer man wählt **Trotzdem anlegen**;
+- die Vorschau gruppiert die Spalten der **importierten Datei** (Datum, Buchungstext der Bank, Betrag) und die der **Buchung in My Bank** (erfasster Buchungstext, Empfänger, Kategorie), mit der Aktion dazwischen;
+- CSV-Spalten werden erraten (Datum, Betrag oder Soll/Haben, Text…) und können von Hand gewählt werden; die Wahl wird für das Konto gespeichert;
+- gibt die Datei den Schlusssaldo an (OFX, CAMT.053, MT940), vergleicht die Vorschau ihn mit dem abgeglichenen Saldo nach dem Import;
+- ein Import lässt sich **rückgängig machen** (sofort oder aus der Liste früherer Importe): Angelegtes wird gelöscht, Ergänztes erhält seinen vorherigen Stand.
+
+Der Buchungstext der Bank bleibt an jeder importierten Buchung (Tooltip, und vom Textfilter durchsucht).
+
+**Saldoanpassung**: in der Abstimmungshilfe bucht **Saldo anpassen** die verbleibende Differenz (Gebühren, Zinsen, Prepaid-Karte ohne importierbaren Auszug), damit der abgeglichene Saldo dem eingegebenen entspricht. Dienst: `my_bank.adjust_balance`. **Anfangssaldo** und Datum eines Kontos werden im Kontoformular gesetzt.
+
+Benötigt My Bank API 0.14.0. Dienste: `my_bank.preview_bank_import`, `import_bank_statement`, `list_import_batches`, `delete_import_batch`, `get_import_settings`, `update_import_settings`.
+
 ## Entitäten
 
 Bei einer neuen Installation wird kein Sensor angelegt: Wählen Sie die zu veröffentlichenden in den Optionen der Integration (Einstellungen → Geräte & Dienste → My Bank → Konfigurieren). Der Zustand eines Sensors ist für **jeden** Home-Assistant-Benutzer lesbar, unabhängig von seinem Zugriff auf My Bank: Veröffentlichen Sie nur, was Sie in Automatisierungen oder Dashboards nutzen; die Karten benötigen keinen Sensor. Ein später angelegtes Konto wird erst veröffentlicht, wenn Sie es wählen.

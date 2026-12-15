@@ -222,6 +222,24 @@ Tant qu'elle n'est pas pointée (☑), une opération avec une date limite est s
 
 Les alertes apparaissent sur la carte des soldes et les tuiles du tableau de bord (nombre et total par compte), et dans l'onglet Opérations : un bandeau liste les opérations à payer du compte, même hors de la période affichée, chacune avec un bouton pour la pointer, et les lignes portent un badge de couleur. `my_bank.list_due_transactions` renvoie la même liste aux automatisations (par exemple pour une notification de rappel). Nécessite My Bank API 0.10.0.
 
+## Import de relevés bancaires
+
+**Importer**, dans l'onglet Opérations, lit un relevé téléchargé sur le site de la banque — CSV, OFX/QFX, CAMT.053, MT940 ou QIF — dans le compte affiché, autant de fois qu'on veut :
+
+- un **aperçu** d'abord, rien n'est enregistré avant **Importer** : chaque ligne est nouvelle, déjà importée (ignorée : réimporter un relevé qui chevauche le précédent ne crée jamais de doublon) ou correspond à une opération saisie à la main — même montant, dates écartées de quelques jours au plus (7 par défaut, réglable dans le panneau d'import). Celle-ci est complétée et pointée au lieu d'être dupliquée ;
+- les nouvelles lignes arrivent avec un **tiers et une rubrique** proposés, d'après les libellés de banque déjà importés (les nombres comme les dates ou les numéros de facture sont ignorés : `PRLV SEPA ACME ENERGIE FAC 12345` est reconnu le mois suivant en `… FAC 67890`), sinon d'après un tiers existant dont le nom figure dans le libellé. On les change dans l'aperçu ; ce qu'on corrige resservira la fois suivante ;
+- le même relevé réimporté dans un autre format (l'OFX, puis le CSV) est reconnu aussi : ces lignes apparaissent comme déjà importées et sont ignorées, sauf choix de **Créer quand même** ;
+- l'aperçu regroupe les colonnes du **fichier importé** (date, libellé de la banque, montant) et celles de l'**opération dans My Bank** (libellé saisi, tiers, rubrique), l'action étant entre les deux ;
+- les colonnes d'un CSV sont devinées (date, montant ou débit/crédit, libellé…) et peuvent être choisies à la main ; le choix est retenu pour le compte ;
+- quand le fichier donne le solde de fin (OFX, CAMT.053, MT940), l'aperçu le compare au solde pointé après import ;
+- un import s'**annule** (tout de suite, ou depuis la liste des imports précédents) : ce qu'il a créé est supprimé, ce qu'il a complété retrouve son état d'avant.
+
+Le libellé de la banque reste sur chaque opération importée (infobulle, et pris en compte par le filtre texte).
+
+**Ajustement de solde** : dans l'aide au rapprochement, **Ajuster le solde** enregistre une opération de l'écart restant (frais, intérêts, carte prépayée sans relevé à importer) pour que le solde pointé égale le solde saisi. Service : `my_bank.adjust_balance`. Le **solde initial** d'un compte et sa date se règlent dans la fiche du compte.
+
+Nécessite My Bank API 0.14.0. Services : `my_bank.preview_bank_import`, `import_bank_statement`, `list_import_batches`, `delete_import_batch`, `get_import_settings`, `update_import_settings`.
+
 ## Entités
 
 Aucun capteur n'est créé sur une nouvelle installation : choisissez ceux à publier dans les options de l'intégration (Paramètres → Appareils et services → My Bank → Configurer). L'état d'un capteur est lisible par **tous** les utilisateurs de Home Assistant, quel que soit leur accès à My Bank : ne publiez que ce dont vous vous servez dans des automatisations ou des tableaux de bord ; les cartes n'ont besoin d'aucun capteur. Un compte créé plus tard n'est publié qu'une fois choisi.

@@ -1962,6 +1962,150 @@
           "description": "Anzahl Tage vor Monatsbeginn, ab der dessen Fälligkeiten erfasst werden."
         }
       }
+    },
+    "adjust_balance": {
+      "name": "Saldo anpassen",
+      "description": "Bucht die Differenz zwischen dem tatsächlichen Saldo (Kontoauszug, Banking-App) und dem berechneten Saldo zu einem Datum. Stimmen sie überein, wird nichts gebucht.",
+      "fields": {
+        "account_id": {
+          "name": "Konto",
+          "description": "Konto-ID."
+        },
+        "balance": {
+          "name": "Tatsächlicher Saldo",
+          "description": "Saldo laut Bank an diesem Datum."
+        },
+        "date": {
+          "name": "Datum",
+          "description": "Datum des Saldos (JJJJ-MM-TT); Standard: heute."
+        },
+        "basis": {
+          "name": "Verglichener Saldo",
+          "description": "Mit dem tatsächlichen verglichener Saldo: alle Buchungen oder nur abgeglichene."
+        },
+        "label": {
+          "name": "Buchungstext",
+          "description": "Text der Anpassung; Standard: „Saldoanpassung“."
+        },
+        "state": {
+          "name": "Status",
+          "description": "Status der Anpassungsbuchung (standardmäßig abgeglichen)."
+        },
+        "category_id": {
+          "name": "Kategorie",
+          "description": "Kategorie-ID der Anpassung."
+        },
+        "payee_name": {
+          "name": "Empfänger",
+          "description": "Empfänger nach Name, wird angelegt, falls nicht vorhanden."
+        }
+      }
+    },
+    "preview_bank_import": {
+      "name": "Vorschau Kontoauszug-Import",
+      "description": "Liest einen Kontoauszug (CSV, OFX, CAMT.053, MT940 oder QIF) und zeigt Zeile für Zeile, was der Import tun würde: neu, bereits importiert oder einer manuell erfassten Buchung zugeordnet. Es wird nichts gespeichert.",
+      "fields": {
+        "account_id": {
+          "name": "Konto",
+          "description": "Konto-ID."
+        },
+        "content_base64": {
+          "name": "Dateiinhalt",
+          "description": "Kontoauszugsdatei, base64-kodiert."
+        },
+        "filename": {
+          "name": "Dateiname",
+          "description": "Name der Datei (hilft beim Erkennen des Formats)."
+        },
+        "format": {
+          "name": "Format",
+          "description": "Dateiformat; standardmäßig automatisch erkannt."
+        },
+        "csv": {
+          "name": "CSV-Spalten",
+          "description": "Nur CSV: welche Spalte was enthält (delimiter, date_column, amount_column oder debit_column/credit_column, label_columns…). Standard: die zuletzt für dieses Konto verwendete, sonst erraten."
+        },
+        "match_days": {
+          "name": "Datumsabstand (Tage)",
+          "description": "Eine manuell erfasste Buchung mit gleichem Betrag bis zu so vielen Tagen davor oder danach gilt als dieselbe Buchung. Standard: die Import-Einstellung."
+        }
+      }
+    },
+    "import_bank_statement": {
+      "name": "Kontoauszug importieren",
+      "description": "Importiert einen Kontoauszug in ein bestehendes Konto. Bereits importierte Zeilen werden übersprungen; eine Zeile, die zu einer manuell erfassten Buchung passt, ergänzt diese, statt eine zweite anzulegen. Rückgängig machbar.",
+      "fields": {
+        "account_id": {
+          "name": "Konto",
+          "description": "Konto-ID."
+        },
+        "content_base64": {
+          "name": "Dateiinhalt",
+          "description": "Kontoauszugsdatei, base64-kodiert."
+        },
+        "filename": {
+          "name": "Dateiname",
+          "description": "Name der Datei (hilft beim Erkennen des Formats)."
+        },
+        "format": {
+          "name": "Format",
+          "description": "Dateiformat; standardmäßig automatisch erkannt."
+        },
+        "csv": {
+          "name": "CSV-Spalten",
+          "description": "Nur CSV: welche Spalte was enthält (delimiter, date_column, amount_column oder debit_column/credit_column, label_columns…). Standard: die zuletzt für dieses Konto verwendete, sonst erraten."
+        },
+        "match_days": {
+          "name": "Datumsabstand (Tage)",
+          "description": "Eine manuell erfasste Buchung mit gleichem Betrag bis zu so vielen Tagen davor oder danach gilt als dieselbe Buchung. Standard: die Import-Einstellung."
+        },
+        "decisions": {
+          "name": "Auswahl je Zeile",
+          "description": "Liste von (index, action: create|match|skip, transaction_id, payee_id oder payee_name, category_id, label); nicht aufgeführte Zeilen folgen der Vorschau."
+        },
+        "state": {
+          "name": "Status",
+          "description": "Status der angelegten Buchungen (standardmäßig abgeglichen: sie kommen von der Bank)."
+        }
+      }
+    },
+    "list_import_batches": {
+      "name": "Kontoauszug-Importe auflisten",
+      "description": "Gibt die bisherigen Kontoauszug-Importe zurück, neueste zuerst.",
+      "fields": {
+        "account_id": {
+          "name": "Konto",
+          "description": "Nur die Importe dieses Kontos."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Höchstzahl zurückgegebener Importe."
+        }
+      }
+    },
+    "delete_import_batch": {
+      "name": "Kontoauszug-Import rückgängig machen",
+      "description": "Macht einen Import rückgängig: angelegte Buchungen werden gelöscht, ergänzte erhalten ihren vorherigen Stand. Abgelehnt, wenn eine davon seitdem abgestimmt wurde.",
+      "fields": {
+        "batch_id": {
+          "name": "Import",
+          "description": "ID des rückgängig zu machenden Imports."
+        }
+      }
+    },
+    "get_import_settings": {
+      "name": "Import-Einstellungen lesen",
+      "description": "Gibt die Einstellungen des Kontoauszug-Imports zurück."
+    },
+    "update_import_settings": {
+      "name": "Import-Einstellungen ändern",
+      "description": "Ändert die Einstellungen des Kontoauszug-Imports.",
+      "fields": {
+        "match_days": {
+          "name": "Datumsabstand (Tage)",
+          "description": "Eine manuell erfasste Buchung mit gleichem Betrag bis zu so vielen Tagen vor oder nach einer Auszugszeile gilt als dieselbe Buchung."
+        }
+      }
     }
   },
   "selector": {
@@ -2021,6 +2165,22 @@
         "none": "Kein Zugriff",
         "read": "Nur lesen",
         "write": "Lesen und schreiben"
+      }
+    },
+    "balance_basis": {
+      "options": {
+        "total": "Alle Buchungen",
+        "pointed": "Nur abgeglichene"
+      }
+    },
+    "import_format": {
+      "options": {
+        "auto": "Automatisch",
+        "csv": "CSV",
+        "ofx": "OFX / QFX",
+        "camt053": "CAMT.053 (ISO 20022)",
+        "mt940": "MT940",
+        "qif": "QIF"
       }
     }
   }

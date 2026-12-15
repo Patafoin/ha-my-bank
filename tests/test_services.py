@@ -503,7 +503,7 @@ async def test_options_flow_explains_an_api_too_old_for_profiles(hass, aioclient
     result = await hass.config_entries.options.async_init(loaded_entry.entry_id)
     assert "profiles" not in [str(k) for k in result["data_schema"].schema]
     assert result["errors"] == {"base": "api_too_old"}
-    assert result["description_placeholders"] == {"version": "0.6.0", "minimum": "0.12.0"}
+    assert result["description_placeholders"] == {"version": "0.6.0", "minimum": "0.14.0"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {"users": {"default_access": "read"}, "sensors": {"ending_sensor": True, "balance_sensors": []}, "due": {"due_warning_days": 4}},
@@ -572,3 +572,52 @@ async def test_list_due_transactions_default_window_and_access(hass, aioclient_m
     hass.config_entries.async_update_entry(loaded_entry, options=_options(access={hass_read_only_user.id: "none"}))
     with pytest.raises(Unauthorized):
         await _as_user(hass, hass_read_only_user, "list_due_transactions", {}, return_response=True)
+
+
+async def test_adjust_balance_body(hass, aioclient_mock, loaded_entry):
+    aioclient_mock.post(f"{API}/accounts/1/adjust-balance", json={"difference": "-7.50", "transaction": {"id": 4}})
+
+    result = await _call(
+        hass, "adjust_balance", {"account_id": 1, "balance": "32,50", "date": "2026-12-10", "basis": "pointed"}, return_response=True
+    )
+
+    assert result["difference"] == "-7.50"
+    method, url, body = _last(aioclient_mock)
+    assert (method, url) == ("POST", f"{API}/accounts/1/adjust-balance")
+    assert body == {"balance": "32,50", "date": "2026-12-10", "basis": "pointed"}
+
+
+async def test_bank_import_services(hass, aioclient_mock, loaded_entry):
+    """Statement import (decision 030): preview (no sensor refresh), import with choices, undo, settings."""
+    aioclient_mock.post(f"{API}/import/bank/preview", json={"items": [], "counts": {"total": 0}})
+    aioclient_mock.post(f"{API}/import/bank", json={"id": 7, "created": 1})
+    aioclient_mock.delete(f"{API}/import/batches/7", json={"deleted": 1, "restored": 0})
+    aioclient_mock.patch(f"{API}/import/settings", json={"match_days": 10})
+    aioclient_mock.get(f"{API}/import/settings", json={"match_days": 10})
+    aioclient_mock.get(f"{API}/import/batches?account_id=1", json=[{"id": 7}])
+    file = {"account_id": "1", "content_base64": "RGF0ZQ==", "filename": "releve.csv", "csv": {"delimiter": ";"}, "match_days": "10"}
+
+    before = aioclient_mock.call_count
+    preview = await _call(hass, "preview_bank_import", file, return_response=True)
+    assert preview["counts"] == {"total": 0}
+    assert aioclient_mock.call_count == before + 1  # aperçu : aucun rafraîchissement des capteurs derrière
+    method, url, body = aioclient_mock.mock_calls[-1][:3]
+    assert (method, str(url)) == ("POST", f"{API}/import/bank/preview")
+    assert body == {"account_id": 1, "content_base64": "RGF0ZQ==", "filename": "releve.csv", "csv": {"delimiter": ";"}, "match_days": 10}
+
+    decisions = [{"index": "0", "action": "create", "payee_name": "Boulangerie", "category_id": None}, {"index": 2, "action": "skip"}]
+    result = await _call(hass, "import_bank_statement", {**file, "decisions": decisions, "state": 1}, return_response=True)
+    assert result == {"id": 7, "created": 1}
+    method, url, body = _last(aioclient_mock)
+    assert (method, url) == ("POST", f"{API}/import/bank")
+    assert body["decisions"] == [{"index": 0, "action": "create", "payee_name": "Boulangerie", "category_id": None}, {"index": 2, "action": "skip"}]
+
+    with pytest.raises(Exception):
+        await _call(hass, "import_bank_statement", {**file, "decisions": [{"index": 0, "action": "merge"}]})
+
+    assert await _call(hass, "delete_import_batch", {"batch_id": 7}, return_response=True) == {"deleted": 1, "restored": 0}
+    assert _last(aioclient_mock)[:2] == ("DELETE", f"{API}/import/batches/7")
+    await _call(hass, "update_import_settings", {"match_days": 10})
+    assert _last(aioclient_mock) == ("PATCH", f"{API}/import/settings", {"match_days": 10})
+    assert await _call(hass, "get_import_settings", {}, return_response=True) == {"match_days": 10}
+    assert await _call(hass, "list_import_batches", {"account_id": 1}, return_response=True) == {"items": [{"id": 7}]}

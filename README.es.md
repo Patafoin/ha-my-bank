@@ -222,6 +222,24 @@ Mientras no esté liquidado (☑), un movimiento con fecha límite se marca:
 
 Los avisos aparecen en la tarjeta de saldos y en los recuadros del panel (número y total por cuenta), y en la pestaña Movimientos: un aviso lista los movimientos por pagar de la cuenta, incluso fuera del periodo mostrado, cada uno con un botón para liquidarlo, y las filas llevan una etiqueta de color. `my_bank.list_due_transactions` devuelve la misma lista para las automatizaciones (por ejemplo, una notificación de recordatorio). Requiere My Bank API 0.10.0.
 
+## Importar extractos bancarios
+
+**Importar**, en la pestaña Movimientos, lee un extracto descargado de la web del banco — CSV, OFX/QFX, CAMT.053, MT940 o QIF — en la cuenta mostrada, tantas veces como se quiera:
+
+- primero una **vista previa**, no se guarda nada antes de **Importar**: cada línea es nueva, ya importada (se omite: volver a importar un extracto que se solapa nunca crea duplicados) o coincide con un movimiento introducido a mano — mismo importe, fechas separadas unos pocos días como mucho (7 por defecto, ajustable en el panel de importación). Ese movimiento se completa y se puntea en lugar de duplicarse;
+- las líneas nuevas llegan con un **beneficiario y una categoría** propuestos, según los conceptos bancarios ya importados (se ignoran los números como fechas o números de factura: `ADEUDO ACME ENERGIA FRA 12345` se reconoce el mes siguiente como `… FRA 67890`), o si no según un beneficiario existente cuyo nombre aparece en el concepto. Se cambian en la vista previa; lo que se corrige se reutiliza la vez siguiente;
+- el mismo extracto importado de nuevo en otro formato (el OFX y luego el CSV) también se reconoce: esas líneas aparecen como ya importadas y se omiten, salvo que elijas **Crear de todos modos**;
+- la vista previa agrupa las columnas del **archivo importado** (fecha, concepto del banco, importe) y las del **movimiento en My Bank** (concepto introducido, beneficiario, categoría), con la acción en medio;
+- las columnas de un CSV se deducen (fecha, importe o cargo/abono, concepto…) y pueden elegirse a mano; la elección se recuerda para la cuenta;
+- cuando el archivo da el saldo final (OFX, CAMT.053, MT940), la vista previa lo compara con el saldo punteado tras la importación;
+- una importación se puede **deshacer** (enseguida, o desde la lista de importaciones anteriores): lo creado se elimina y lo completado vuelve a su estado anterior.
+
+El concepto del banco se conserva en cada movimiento importado (información emergente, y lo busca el filtro de texto).
+
+**Ajuste de saldo**: en la ayuda a la conciliación, **Ajustar saldo** registra un movimiento por la diferencia restante (comisiones, intereses, tarjeta prepago sin extracto que importar) para que el saldo punteado sea igual al introducido. Servicio: `my_bank.adjust_balance`. El **saldo inicial** de una cuenta y su fecha se ajustan en la ficha de la cuenta.
+
+Requiere My Bank API 0.14.0. Servicios: `my_bank.preview_bank_import`, `import_bank_statement`, `list_import_batches`, `delete_import_batch`, `get_import_settings`, `update_import_settings`.
+
 ## Entidades
 
 En una instalación nueva no se crea ningún sensor: elige los que quieras publicar en las opciones de la integración (Ajustes → Dispositivos y servicios → My Bank → Configurar). El estado de un sensor lo puede leer **cualquier** usuario de Home Assistant, sea cual sea su acceso a My Bank: publica solo lo que uses en automatizaciones o paneles; las tarjetas no necesitan ningún sensor. Una cuenta creada más adelante no se publica hasta que la eliges.

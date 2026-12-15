@@ -441,10 +441,15 @@ const STYLE = `
      display: flex en colonne (comme les autres champs, des <label>) : sinon, en simple bloc, la grille
      étire quand même la cellule à la hauteur de ses voisins mais le contenu (une seule ligne tant que
      la zone de texte est masquée) se retrouve mal calé dans cet espace au lieu de rester en haut. */
-  .notes-field { display: flex; flex-direction: column; gap: 2px; }
+  /* Pas un <label> (le bouton + y serait cliqué avec le champ) : même présentation que les libellés des autres champs. */
+  .notes-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: normal; color: var(--secondary-text-color); }
   .notes-field.expanded { grid-column: 1 / -1; }
+  /* Replié (pas de zone de texte) : comme une case à cocher alignée (label.check-aligned), un espace à la hauteur
+     des libellés puis « Notes + » sur la ligne des champs, au niveau de « Pointée » / « Rapprochée ». */
+  .notes-field:not(.expanded)::before { content: "\\00a0"; font-size: 12px; visibility: hidden; }
+  .notes-field:not(.expanded) .field-label { min-height: 36px; font-size: 14px; gap: 8px; }
   .notes-field textarea {
-    width: 100%; min-height: 60px; box-sizing: border-box; font: inherit; resize: vertical;
+    width: 100%; min-height: 60px; box-sizing: border-box; font: inherit; font-size: 14px; resize: vertical;
     border: 1px solid var(--divider-color); border-radius: 4px; background: var(--card-background-color); color: var(--primary-text-color); padding: 6px;
   }
   .notes-field textarea[hidden] { display: none; }
@@ -527,6 +532,30 @@ const STYLE = `
   .tx-row.recon-match { border-left: 4px solid var(--warning-color, #ffa600); background: rgba(var(--rgb-warning-color, 255, 166, 0), 0.12); }
   .tx-row.recon-sign { border-left: 4px solid var(--error-color, #db4437); background: rgba(var(--rgb-error-color, 219, 68, 55), 0.12); }
   .tx-recon .recon-sign-hint { color: var(--error-color, #db4437); font-weight: 500; }
+  .tx-recon .recon-adjust { padding: 6px 12px; min-height: 32px; margin-left: 8px; font-weight: 400; }
+  .imp-panel { margin: 4px 0 12px; padding: 12px; border-left: 4px solid var(--primary-color); background: var(--secondary-background-color); border-radius: 8px; }
+  .imp-panel form.entity-form { background: var(--card-background-color); }
+  .imp-panel details { margin-top: 10px; }
+  .imp-panel summary { cursor: pointer; font-size: 14px; font-weight: 500; padding: 6px 0; }
+  .imp-labels { display: flex; flex-wrap: wrap; gap: 4px 14px; border: 1px solid var(--divider-color); border-radius: 4px; }
+  .imp-sample table, .imp-history-box table { font-size: 12px; }
+  .imp-summary { margin: 12px 0 6px; font-size: 14px; font-weight: 500; }
+  .imp-balance { font-size: 13px; margin-bottom: 6px; color: var(--warning-color, #ffa600); }
+  .imp-balance.ok { color: var(--success-color, #43a047); }
+  .imp-table td { vertical-align: top; }
+  .imp-table tr.imp-groups th { text-align: center; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .imp-table th.g-file { color: var(--primary-color); border-bottom: 2px solid var(--primary-color); }
+  .imp-table th.g-ops { color: var(--success-color, #43a047); border-bottom: 2px solid var(--success-color, #43a047); }
+  .imp-table th.imp-action-cell, .imp-table td.imp-action-cell { border-left: 1px solid var(--divider-color); vertical-align: middle; }
+  .imp-table th.imp-action-cell { vertical-align: bottom; }
+  .imp-table .g-start { border-left: 1px solid var(--divider-color); }
+  .imp-table select, .imp-table input { max-width: 240px; width: 100%; }
+  .imp-table td.imp-label { max-width: 320px; word-break: break-word; font-size: 13px; }
+  .imp-table tr.imp-duplicate td, .imp-table tr.imp-skipped td { color: var(--secondary-text-color); }
+  .imp-table tr.imp-skipped td.imp-label { text-decoration: line-through; }
+  .imp-source { font-size: 11px; margin-top: 2px; }
+  .imp-done { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(var(--rgb-success-color, 67, 160, 71), 0.15); font-size: 14px; }
+  .imp-done button { padding: 6px 12px; min-height: 32px; }
   .panel-title { flex-basis: 100%; margin: 0 0 4px; padding-bottom: 8px; font-size: 13px; font-weight: 700; color: var(--primary-text-color); border-bottom: 2px solid var(--divider-color); }
   form.entity-form .panel-title { grid-column: 1 / -1; }
   form.entity-form .form-intro { grid-column: 1 / -1; margin: 0 0 4px; }
@@ -817,6 +846,9 @@ function toNumber(text) {
 // Justificatif (décision 023) : même limite que l'API (routers/transactions.py, MAX_ATTACHMENT_SIZE),
 // pour prévenir avant l'envoi plutôt qu'après un 422.
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const IMPORT_DAYS_HELP = () => t("Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.");
+// Relevé à importer (décision 030) : un relevé, même de plusieurs années, tient très en dessous.
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -1011,6 +1043,9 @@ class MyBankCard extends HTMLElement {
     PROFILE_CHANGES.addEventListener("changed", this._onProfile);
     if (!this._onProfilesStale) this._onProfilesStale = () => refreshProfilesOnReturn(this);
     PROFILES_STALE.addEventListener("stale", this._onProfilesStale);
+    // Écriture faite ailleurs sur la page (tiers, compte, rubrique créés dans une autre carte) : listes à relire.
+    if (!this._onLookupsStale) this._onLookupsStale = () => (this._lookupsStale = true);
+    CHANGES.addEventListener("changed", this._onLookupsStale);
     // retour sur la vue du tableau de bord (nouvelle entrée d'historique) : y noter l'écran affiché
     if (this._hass && this._bodyEl) this._navCommit(true);
     refreshProfilesOnReturn(this);
@@ -1020,6 +1055,7 @@ class MyBankCard extends HTMLElement {
     if (this._onPopState) window.removeEventListener("popstate", this._onPopState);
     if (this._onProfile) PROFILE_CHANGES.removeEventListener("changed", this._onProfile);
     if (this._onProfilesStale) PROFILES_STALE.removeEventListener("stale", this._onProfilesStale);
+    if (this._onLookupsStale) CHANGES.removeEventListener("changed", this._onLookupsStale);
   }
 
   set hass(hass) {
@@ -1055,7 +1091,7 @@ class MyBankCard extends HTMLElement {
       service_data: data || {},
       return_response: !!wantResponse,
     });
-    if (!/^(list|get|search)_/.test(service)) {
+    if (!/^(list|get|search|preview)_/.test(service)) {
       DUE.delete(this._hass.connection); // une écriture a pu changer une date limite ou un pointage
       notifyChange();
     }
@@ -1068,8 +1104,11 @@ class MyBankCard extends HTMLElement {
     return service === "list_accounts" ? sortAccounts(items) : items;
   }
 
+  // `_lookupsStale` : une écriture a eu lieu (dans cette carte ou une autre carte My Bank de la page, voir
+  // `notifyChange`) depuis le dernier chargement ; la prochaine lecture recharge, sans casser un formulaire ouvert.
   async _ensureLookups(force) {
-    if (this._lookups && !force) return this._lookups;
+    if (this._lookups && !force && !this._lookupsStale) return this._lookups;
+    this._lookupsStale = false;
     const [accounts, categories, classes, payees, methods] = await Promise.all([
       this._items("list_accounts"),
       this._items("list_categories"),
@@ -1552,7 +1591,7 @@ class MyBankCard extends HTMLElement {
       ${checkbox}
       <div class="tx-main">
         <div class="tx-info">
-          <div class="tx-desc">${esc(this._txTitle(tx))}${badge}</div>
+          <div class="tx-desc" ${tx.bank_label && tx.bank_label !== tx.label ? `title="${esc(t("Libellé de la banque : {label}", { label: tx.bank_label }))}"` : ""}>${esc(this._txTitle(tx))}${badge}</div>
           <div class="tx-sub">${sub}</div>
         </div>
         <div class="tx-right">
@@ -1647,6 +1686,7 @@ class MyBankCard extends HTMLElement {
         <select class="tx-range">${RANGES.map((r) => `<option value="${r.key}" ${r.key === this._txRange ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>
         <button class="secondary tx-filter-btn"></button>
         <button class="secondary tx-recon-btn ${this._txRecon ? "active" : ""}" ${all ? `disabled title="${esc(t("Le rapprochement se fait compte par compte : choisir un compte"))}"` : ""}>${t("Rapprochement")}</button>
+        <button class="secondary tx-import-btn" ${all ? `disabled title="${esc(t("L'import se fait compte par compte : choisir un compte"))}"` : `title="${esc(t("Importer un relevé de la banque (CSV, OFX, CAMT.053, MT940, QIF)"))}"`}>${t("Importer")}</button>
         <button class="add">+ ${t("Ajouter")}</button>
       </div>
       <div class="tx-filters" ${this._txFiltersOpen ? "" : "hidden"}>${this._txFiltersHtml(query)}</div>
@@ -1667,6 +1707,20 @@ class MyBankCard extends HTMLElement {
 
     const formContainer = this._bodyEl.querySelector(".form-container");
     const list = this._bodyEl.querySelector(".tx-list");
+    // Import en cours sur ce compte (rendu de nouveau après un import ou une annulation) : panneau rouvert tel quel.
+    if (this._import && (all || this._import.accountId !== this._txAccountId)) this._import = null;
+    if (this._import) this._showImportPanel(formContainer);
+    this._bodyEl.querySelector(".tx-import-btn").addEventListener("click", () => {
+      if (all) return;
+      if (this._import) { // 2e clic : referme le panneau
+        this._import = null;
+        formContainer.innerHTML = "";
+        return;
+      }
+      list.querySelectorAll(".tx-edit").forEach((el) => el.remove());
+      this._import = { accountId: this._txAccountId };
+      this._showImportPanel(formContainer);
+    });
     const filtersBox = this._bodyEl.querySelector(".tx-filters");
     // Bandeau des opérations à payer : « Pointer » la marque payée, où qu'elle soit (hors de la période affichée comprise).
     this._bodyEl.querySelector(".tx-due").addEventListener("click", async (ev) => {
@@ -1683,6 +1737,7 @@ class MyBankCard extends HTMLElement {
     });
     // Un seul formulaire ouvert à la fois : en haut (ajout) ou à la place de la ligne (modification).
     const closeForms = () => {
+      this._import = null; // un autre formulaire remplace le panneau d'import
       formContainer.innerHTML = "";
       list.querySelectorAll(".tx-edit").forEach((el) => el.remove());
       list.querySelectorAll(".tx-row.editing").forEach((el) => el.classList.remove("editing"));
@@ -1739,6 +1794,25 @@ class MyBankCard extends HTMLElement {
       this._renderActive(true);
     });
     const reconBox = this._bodyEl.querySelector(".tx-recon");
+    // Écart restant que rien n'explique (frais, carte prépayée sans relevé…) : une opération de l'écart, pointée.
+    reconBox.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".recon-adjust");
+      if (!btn) return;
+      const account = this._lookups.account.get(this._txAccountId);
+      const entered = toNumber(reconBox.querySelector('[name="reconBalance"]').value);
+      if (!account || !Number.isFinite(entered)) return;
+      const diff = Math.round(entered * 100 - Math.round(Number(account.balances.pointed) * 100)) / 100;
+      const amount = (diff > 0 ? "+" : "") + fmtMoney(diff, account.currency);
+      if (!confirm(t("Créer une opération « Ajustement de solde » de {amount}, pointée et datée d'aujourd'hui, pour que le solde pointé égale le solde saisi ?", { amount }))) return;
+      btn.disabled = true;
+      try {
+        await this._call("adjust_balance", { account_id: account.id, balance: entered.toFixed(2), basis: "pointed", label: t("Ajustement de solde") }, true);
+        this._renderActive(true);
+      } catch (err) {
+        btn.disabled = false;
+        alert(errMsg(err));
+      }
+    });
     reconBox.querySelector('[name="reconBalance"]').addEventListener("input", (ev) => {
       this._txReconBalance = ev.target.value;
       this._paintRecon();
@@ -1822,8 +1896,9 @@ class MyBankCard extends HTMLElement {
       this._renderActive(true);
     });
     this._bodyEl.querySelector(".add").addEventListener("click", () => {
-      // Un 2e clic replie l'encart au lieu de le rouvrir tout neuf (et de reforcer le focus dessus).
-      if (formContainer.innerHTML) { closeForms(); return; }
+      // Un 2e clic replie l'encart au lieu de le rouvrir tout neuf (et de reforcer le focus dessus) ;
+      // le panneau d'import, lui, est remplacé par l'encart d'ajout.
+      if (formContainer.innerHTML && !this._import) { closeForms(); return; }
       closeForms();
       // tous les comptes : le compte de la nouvelle opération se choisit dans le formulaire
       this._showTransactionForm(formContainer, null, undefined, this._txAllAccounts ? { chooseAccount: true } : {});
@@ -1987,7 +2062,7 @@ class MyBankCard extends HTMLElement {
     if (f.pointed && (tx.state >= 1) !== (f.pointed === "yes")) return false;
     if (f.reconciled && (tx.state === 2) !== (f.reconciled === "yes")) return false;
     if (f.number && !has(tx.number, f.number)) return false;
-    if (f.text && !has(`${tx.label || ""} ${tx.notes || ""}`, f.text)) return false;
+    if (f.text && !has(`${tx.label || ""} ${tx.notes || ""} ${tx.bank_label || ""}`, f.text)) return false;
     return true;
   }
 
@@ -2140,7 +2215,7 @@ class MyBankCard extends HTMLElement {
     const text = t("Écart : {diff}", { diff: (diff > 0 ? "+" : "") + fmtMoney(diff, account.currency) });
     diffEl.innerHTML = esc(text) + (signCount
       ? ` <span class="recon-sign-hint">${esc(t("— {n} opération(s) peut-être saisie(s) dans le mauvais sens (en rouge)", { n: signCount }))}</span>`
-      : "");
+      : "") + ` <button type="button" class="secondary recon-adjust" title="${esc(t("Crée une opération de l'écart (frais, intérêts, carte sans relevé…) pour que le solde pointé égale le solde saisi"))}">${t("Ajuster le solde")}</button>`;
   }
 
   _paintSummary(account) {
@@ -2691,6 +2766,14 @@ class MyBankCard extends HTMLElement {
           notesField.classList.remove("expanded");
           $(".notes-toggle").textContent = "+";
           if (splitMode) { lines.innerHTML = ""; setSplitMode(false); }
+          // Tiers saisi absent des listes : il vient d'être créé. Relire les listes et les recopier dans `L`
+          // (encart resté ouvert) pour que les suggestions et le pré-remplissage le connaissent dès la suivante.
+          const newName = (payload.payee_name || "").toLowerCase();
+          if (newName && !L.payees.some((p) => p.name.toLowerCase() === newName)) {
+            try {
+              Object.assign(L, await this._ensureLookups(true));
+            } catch (_) { /* best-effort : la liste sera relue au prochain affichage */ }
+          }
           submitButtons.forEach((b) => (b.disabled = false));
           payeeInput.focus();
           return;
@@ -2776,6 +2859,448 @@ class MyBankCard extends HTMLElement {
         alert(errMsg(err));
       }
     });
+  }
+
+  // --- Import de relevé (décision 030) ------------------------------------------------------------
+  // État gardé dans `this._import` tant que le volet affiche le même compte (rouvert à chaque rendu) :
+  // accountId, file { name, base64 }, format, matchDays, csv (correspondance choisie à la main), preview
+  // (réponse de l'aperçu), choices (Map index → { action, payee, category }), showDuplicates, result
+  // (dernier import, pour l'annuler), batches (historique du compte).
+  async _showImportPanel(container) {
+    const imp = this._import;
+    const L = this._lookups;
+    const account = L.account.get(imp.accountId);
+    if (!account) return;
+    if (imp.matchDays == null) {
+      try {
+        imp.matchDays = (await this._call("get_import_settings", {}, true)).match_days;
+      } catch (_) {
+        imp.matchDays = 7;
+      }
+    }
+    if (!imp.batches) {
+      try {
+        imp.batches = await this._items("list_import_batches", { account_id: imp.accountId, limit: 10 });
+      } catch (_) {
+        imp.batches = [];
+      }
+    }
+    if (this._import !== imp || !container.isConnected) return; // fermé ou autre compte pendant le chargement
+    const formats = [["auto", t("Automatique")], ["csv", "CSV"], ["ofx", "OFX / QFX"], ["camt053", "CAMT.053 (ISO 20022)"], ["mt940", "MT940"], ["qif", "QIF"]];
+    container.innerHTML = `
+      <div class="imp-panel">
+        <span class="panel-title">${esc(t("Importer un relevé dans « {account} »", { account: account.name }))}</span>
+        <p class="hint muted">${esc(t("Relevé téléchargé sur le site de la banque : CSV, OFX/QFX, CAMT.053, MT940 ou QIF. Rien n'est enregistré avant « Importer ». Une ligne déjà importée est ignorée ; une ligne de même montant qu'une opération saisie à la main, à quelques jours près, la complète au lieu de créer un doublon."))}</p>
+        <form class="entity-form imp-form">
+          <label class="full">${t("Fichier du relevé")}
+            <input type="file" name="file" accept=".csv,.txt,.ofx,.qfx,.xml,.sta,.940,.mt940,.qif">
+            ${imp.file ? `<span class="hint muted imp-current">${esc(t("Fichier lu : {name} (en choisir un autre pour le remplacer)", { name: imp.file.name }))}</span>` : ""}
+          </label>
+          <label>${t("Format")}<select name="format">${formats.map(([v, l]) => `<option value="${v}" ${v === (imp.format || "auto") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+          <label><span class="field-label">${t("Écart de dates toléré (jours)")}${fieldHelpButtonHtml(IMPORT_DAYS_HELP())}</span>
+            <input type="number" name="match_days" min="0" max="60" value="${esc(imp.matchDays)}">
+            ${fieldHintHtml(IMPORT_DAYS_HELP())}
+          </label>
+          <label class="check check-aligned"><span class="check-spacer" aria-hidden="true">&nbsp;</span><span class="check-row"><input type="checkbox" name="save_days">${t("Mémoriser")}${fieldHelpButtonHtml(t("Retenir cet écart pour les prochains imports"))}</span>${fieldHintHtml(t("Retenir cet écart pour les prochains imports"))}</label>
+          <div class="form-actions">
+            <button type="submit">${t("Analyser le fichier")}</button>
+            <button type="button" class="cancel">${t("Fermer")}</button>
+          </div>
+        </form>
+        <div class="imp-result"></div>
+        <div class="imp-csv"></div>
+        <div class="imp-preview"></div>
+        <div class="imp-history"></div>
+      </div>`;
+    const panel = container.querySelector(".imp-panel");
+    const form = panel.querySelector(".imp-form");
+    const $ = (sel) => panel.querySelector(sel);
+    const currency = account.currency;
+    const close = () => {
+      this._import = null;
+      container.innerHTML = "";
+    };
+    $(".cancel").addEventListener("click", close);
+    form.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".field-help");
+      if (!btn) return;
+      ev.preventDefault(); // dans un <label> : ne pas cocher la case
+      toggleFieldHint(btn);
+    });
+
+    const paintResult = () => {
+      const r = imp.result;
+      $(".imp-result").innerHTML = !r ? "" : `
+        <div class="imp-done">
+          <span>✓ ${esc(t("Import terminé : {created} opération(s) créée(s), {matched} complétée(s), {skipped} ignorée(s).", r))}</span>
+          <button type="button" class="secondary imp-undo" data-batch="${r.id}">${t("Annuler cet import")}</button>
+        </div>`;
+    };
+
+    const paintHistory = () => {
+      const batches = imp.batches || [];
+      $(".imp-history").innerHTML = !batches.length ? "" : `
+        <details class="imp-history-box">
+          <summary>${esc(t("Imports précédents de ce compte ({n})", { n: batches.length }))}</summary>
+          <div class="table-wrap"><table>
+            <thead><tr><th>${t("Importé le")}</th><th>${t("Fichier")}</th><th>${t("Période")}</th><th class="num">${t("Créées")}</th><th class="num">${t("Complétées")}</th><th></th></tr></thead>
+            <tbody>${batches.map((b) => `<tr>
+              <td>${esc(frDate(String(b.created_at).slice(0, 10)))}</td>
+              <td>${esc(b.filename || b.format)}</td>
+              <td>${b.first_date ? esc(`${frDate(b.first_date)} → ${frDate(b.last_date)}`) : ""}</td>
+              <td class="num">${b.created}</td><td class="num">${b.matched}</td>
+              <td class="actions"><button type="button" class="imp-undo" data-batch="${b.id}" title="${esc(t("Annuler cet import"))}">↶</button></td>
+            </tr>`).join("")}</tbody>
+          </table></div>
+        </details>`;
+    };
+
+    // Correspondance des colonnes d'un CSV : affichée dès qu'un CSV est lu, ouverte si elle pose problème.
+    const DATE_FORMATS = ["%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d", "%Y/%m/%d", "%Y%m%d", "%d/%m/%y", "%d-%m-%y", "%d.%m.%y", "%m/%d/%Y", "%m/%d/%y"];
+    const dateExample = (fmt) => fmt.replace("%d", "31").replace("%m", "12").replace("%Y", "2026").replace("%y", "26");
+    const paintCsv = () => {
+      const p = imp.preview;
+      const box = $(".imp-csv");
+      if (!p || !p.csv) {
+        box.innerHTML = "";
+        return;
+      }
+      const m = p.csv.mapping || {};
+      const cols = p.csv.columns || [];
+      const colSelect = (name, value, none = true) => `<select name="${name}">${none ? `<option value="">${t("— Aucune —")}</option>` : ""}${cols
+        .map((c, i) => `<option value="${i}" ${value === i ? "selected" : ""}>${esc(`${i + 1}. ${c}`)}</option>`).join("")}</select>`;
+      const formats = DATE_FORMATS.includes(m.date_format) || !m.date_format ? DATE_FORMATS : [m.date_format, ...DATE_FORMATS];
+      const delimiters = [[";", ";"], [",", ","], ["\t", t("Tabulation")], ["|", "|"]];
+      box.innerHTML = `
+        <details class="imp-csv-box" ${p.error ? "open" : ""}>
+          <summary>${t("Colonnes du fichier CSV")}</summary>
+          <form class="entity-form imp-csv-form">
+            <label>${t("Séparateur")}<select name="delimiter">${delimiters.map(([v, l]) => `<option value="${esc(v)}" ${m.delimiter === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+            <label>${t("Lignes à sauter avant le tableau")}<input type="number" name="skip_lines" min="0" max="100" value="${esc(m.skip_lines ?? 0)}"></label>
+            <label class="check"><input type="checkbox" name="header" ${m.header ? "checked" : ""}>${t("Première ligne = noms des colonnes")}</label>
+            <label>${t("Date")}${colSelect("date_column", m.date_column)}</label>
+            <label>${t("Format de la date")}<select name="date_format">${formats.map((f) => `<option value="${esc(f)}" ${f === m.date_format ? "selected" : ""}>${esc(dateExample(f))}</option>`).join("")}</select></label>
+            <label>${t("Montant (signé)")}${colSelect("amount_column", m.amount_column)}</label>
+            <label>${t("Sens (débit / crédit)")}${colSelect("sign_column", m.sign_column)}</label>
+            <label>${t("Débit")}${colSelect("debit_column", m.debit_column)}</label>
+            <label>${t("Crédit")}${colSelect("credit_column", m.credit_column)}</label>
+            <label>${t("Séparateur décimal")}<select name="decimal">${[[",", t("virgule (12,50)")], [".", t("point (12.50)")]].map(([v, l]) => `<option value="${v}" ${m.decimal === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+            <label>${t("Tiers|champ")}${colSelect("payee_column", m.payee_column)}</label>
+            <label>${t("Référence de la banque")}${colSelect("reference_column", m.reference_column)}</label>
+            <fieldset class="full imp-labels"><legend>${t("Libellé (colonnes réunies)")}</legend>${cols
+              .map((c, i) => `<label class="check-inline"><input type="checkbox" name="label_columns" value="${i}" ${(m.label_columns || []).includes(i) ? "checked" : ""}>${esc(`${i + 1}. ${c}`)}</label>`).join("")}</fieldset>
+            <p class="hint muted full">${esc(t("Montant : une colonne signée, ou une colonne Débit et une colonne Crédit. Une colonne « Sens » (D/C, Af/Bij…) rend négatif un montant toujours positif."))}</p>
+            <div class="form-actions full"><button type="submit">${t("Relire avec ces colonnes")}</button></div>
+          </form>
+          ${(p.csv.sample || []).length ? `<div class="table-wrap imp-sample"><table>
+            <thead><tr>${cols.map((c, i) => `<th>${esc(`${i + 1}. ${c}`)}</th>`).join("")}</tr></thead>
+            <tbody>${p.csv.sample.map((row) => `<tr>${cols.map((_, i) => `<td>${esc(row[i] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody>
+          </table></div>` : ""}
+        </details>`;
+      const csvForm = box.querySelector("form");
+      // Format de date et séparateur décimal : envoyés seulement s'ils ont été changés à la main ; sinon l'API les
+      // devine de nouveau d'après les colonnes choisies (deviner sans colonne de montant donnait un mauvais séparateur).
+      const touched = new Set();
+      csvForm.addEventListener("change", (ev) => { if (ev.target.name) touched.add(ev.target.name); });
+      csvForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const get = (name) => csvForm.querySelector(`[name="${name}"]`);
+        const col = (name) => (get(name).value === "" ? null : Number(get(name).value));
+        imp.csv = {
+          delimiter: get("delimiter").value,
+          skip_lines: Number(get("skip_lines").value) || 0,
+          header: get("header").checked,
+          date_column: col("date_column"),
+          date_format: touched.has("date_format") ? get("date_format").value || null : null,
+          amount_column: col("amount_column"),
+          sign_column: col("sign_column"),
+          debit_column: col("debit_column"),
+          credit_column: col("credit_column"),
+          decimal: touched.has("decimal") ? get("decimal").value : null,
+          payee_column: col("payee_column"),
+          reference_column: col("reference_column"),
+          label_columns: [...csvForm.querySelectorAll('[name="label_columns"]:checked')].map((el) => Number(el.value)),
+        };
+        analyse();
+      });
+    };
+
+    const categoryOptions = (selected) => `<option value="">${t("— Aucune —")}</option>${L.categories
+      .filter((c) => c.active || String(c.id) === String(selected))
+      .map((c) => `<option value="${c.id}" ${String(c.id) === String(selected) ? "selected" : ""}>${esc(`${"  ".repeat(c.depth)}${c.name}`)}</option>`).join("")}`;
+    const SOURCES = {
+      label: t("d'après un libellé de banque identique déjà importé"),
+      similar: t("d'après un libellé de banque proche déjà importé"),
+      payee: t("d'après un tiers existant"),
+      file: t("nom donné par la banque (nouveau tiers)"),
+    };
+    // Colonnes « Opération dans My Bank » d'une opération existante : libellé saisi, tiers, rubrique (lecture seule).
+    const existingCells = (m) => {
+      const category = m.split ? t("Ventilée") : m.category_id != null && L.category.has(m.category_id) ? this._catPath(m.category_id) : "";
+      return {
+        labelCell: `<span>${esc(m.label || "—")}</span>`,
+        payeeCell: `<span class="muted">${esc(m.payee_name || "")}</span>`,
+        categoryCell: `<span class="muted">${esc(category)}</span>`,
+      };
+    };
+    const rowHtml = (item) => {
+      const c = imp.choices.get(item.index);
+      const amount = Number(item.amount);
+      let action = "";
+      let labelCell = "";
+      let payeeCell = "";
+      let categoryCell = "";
+      if (item.status === "duplicate" && !item.probable) {
+        action = `<span class="badge">${t("Déjà importée")}</span>`;
+        if (item.match) ({ labelCell, payeeCell, categoryCell } = existingCells(item.match)); // l'opération déjà importée
+      } else if (item.status === "duplicate") {
+        // même opération déjà importée depuis un autre fichier (autre format) : ignorée sauf choix contraire
+        const m = item.match || {};
+        action = `<select class="imp-action">${[["skip", t("Ignorer (déjà importée)")], ["create", t("Créer quand même")]]
+          .map(([v, l]) => `<option value="${v}" ${v === c.action ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`
+          // ignorée : l'opération déjà importée est dans les colonnes de droite ; créée quand même : ces colonnes
+          // deviennent des champs, la ligne de détail reste le seul rappel de l'opération existante
+          + (c.action === "create" ? `<div class="imp-source muted">${esc(t("Déjà importée depuis un autre fichier : {date} · {label}", { date: frDate(m.date), label: m.label || m.payee_name || "—" }))}</div>` : "");
+        if (c.action !== "create") ({ labelCell, payeeCell, categoryCell } = existingCells(m));
+        if (c.action === "create") {
+          payeeCell = `<input type="text" class="imp-payee" list="imp-payees" value="${esc(c.payee)}" placeholder="${esc(t("Tiers|champ"))}">`;
+          categoryCell = `<select class="imp-cat">${categoryOptions(c.category)}</select>`;
+        }
+      } else {
+        const options = item.candidates.map((cand) => [
+          `match:${cand.transaction_id}`,
+          t("Compléter l'opération du {date} : {label} ({gap})", {
+            date: frDate(cand.date),
+            label: cand.label || cand.payee_name || "—",
+            gap: cand.day_gap === 0 ? t("même jour") : t("{n} j d'écart", { n: cand.day_gap }),
+          }),
+        ]);
+        options.push(["create", t("Créer une opération")], ["skip", t("Ignorer cette ligne")]);
+        action = `<select class="imp-action">${options.map(([v, l]) => `<option value="${esc(v)}" ${v === c.action ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+        if (c.action === "create") {
+          const source = item.suggestion && SOURCES[item.suggestion.source];
+          payeeCell = `<input type="text" class="imp-payee" list="imp-payees" value="${esc(c.payee)}" placeholder="${esc(t("Tiers|champ"))}">`
+            + (source ? `<div class="imp-source muted">${esc(source)}</div>` : "");
+          categoryCell = `<select class="imp-cat">${categoryOptions(c.category)}</select>`;
+        } else if (c.action.startsWith("match:")) {
+          const cand = item.candidates.find((x) => `match:${x.transaction_id}` === c.action);
+          if (cand) ({ labelCell, payeeCell, categoryCell } = existingCells(cand));
+        }
+      }
+      return `<tr data-index="${item.index}" class="imp-${item.status} ${c && c.action === "skip" ? "imp-skipped" : ""}">
+        <td>${esc(frDate(item.date))}</td>
+        <td class="imp-label">${esc(item.label)}</td>
+        <td class="num ${amount < 0 ? "neg" : "pos"}">${fmtMoney(amount, currency)}</td>
+        <td class="imp-action-cell">${action}</td>
+        <td class="g-start imp-label">${labelCell}</td><td>${payeeCell}</td><td>${categoryCell}</td>
+      </tr>`;
+    };
+    const counts = () => {
+      let create = 0;
+      let match = 0;
+      for (const item of imp.preview.items) {
+        if (item.status === "duplicate" && !item.probable) continue;
+        const a = imp.choices.get(item.index).action;
+        if (a === "create") create += 1;
+        else if (a.startsWith("match:")) match += 1;
+      }
+      return { create, match };
+    };
+    const paintButton = () => {
+      const btn = $(".imp-go");
+      if (!btn) return;
+      const n = counts();
+      btn.textContent = t("Importer : {create} à créer, {match} à compléter", n);
+      btn.disabled = !n.create && !n.match;
+    };
+    const paintPreview = () => {
+      const p = imp.preview;
+      const box = $(".imp-preview");
+      if (!p) {
+        box.innerHTML = "";
+        return;
+      }
+      if (p.error) {
+        box.innerHTML = `<div class="error">${esc(p.error)}</div>`;
+        return;
+      }
+      const sb = p.statement_balance;
+      const balance = sb ? `<div class="imp-balance ${Number(sb.difference) === 0 ? "ok" : ""}">${esc(t(
+        "Solde du relevé au {date} : {statement} · solde pointé du compte après import : {after} · écart : {diff}",
+        { date: frDate(sb.date), statement: fmtMoney(sb.statement, currency), after: fmtMoney(sb.pointed_after_import, currency), diff: fmtMoney(sb.difference, currency) },
+      ))}</div>` : "";
+      const visible = p.items.filter((i) => imp.showDuplicates || i.status !== "duplicate");
+      box.innerHTML = `
+        <div class="imp-summary">${esc(t("{total} ligne(s) du {first} au {last} : {new} nouvelle(s), {match} déjà saisie(s) à la main, {duplicate} déjà importée(s).", {
+          ...p.counts, first: frDate(p.first_date), last: frDate(p.last_date), new: p.counts.new,
+        }))}</div>
+        ${p.counts.probable ? `<div class="hint muted">${esc(t("Dont {n} déjà importée(s) depuis un autre fichier (même montant, date proche) : ignorée(s) sauf choix contraire.", { n: p.counts.probable }))}</div>` : ""}
+        ${balance}
+        ${(p.warnings || []).map((w) => `<div class="hint imp-warning">⚠ ${esc(w)}</div>`).join("")}
+        ${p.counts.duplicate ? `<label class="check-inline"><input type="checkbox" class="imp-show-dup" ${imp.showDuplicates ? "checked" : ""}>${t("Afficher les lignes déjà importées")}</label>` : ""}
+        <datalist id="imp-payees">${L.payees.filter((x) => x.active).map((x) => `<option value="${esc(x.name)}"></option>`).join("")}</datalist>
+        ${visible.length ? `<div class="table-wrap"><table class="imp-table">
+          <thead>
+            <tr class="imp-groups"><th colspan="3" class="g-file">${t("Fichier importé")}</th><th rowspan="2" class="imp-action-cell">${t("Action")}</th><th colspan="3" class="g-start g-ops">${t("Opération dans My Bank")}</th></tr>
+            <tr><th>${t("Date")}</th><th>${t("Libellé de la banque")}</th><th class="num">${t("Montant")}</th><th class="g-start">${t("Libellé saisi")}</th><th>${t("Tiers|champ")}</th><th>${t("Rubrique")}</th></tr>
+          </thead>
+          <tbody>${visible.map(rowHtml).join("")}</tbody>
+        </table></div>` : `<div class="empty">${t("Tout ce relevé est déjà importé.")}</div>`}
+        <div class="form-actions"><button type="button" class="imp-go"></button></div>`;
+      paintButton();
+    };
+
+    const fail = (err) => {
+      imp.preview = { error: errMsg(err), items: [], counts: {} };
+      paintCsv();
+      paintPreview();
+    };
+    const analyse = async () => {
+      const fileInput = form.querySelector('[name="file"]');
+      const file = fileInput.files && fileInput.files[0];
+      imp.format = form.querySelector('[name="format"]').value;
+      const days = Number(form.querySelector('[name="match_days"]').value);
+      if (!Number.isInteger(days) || days < 0 || days > 60) {
+        alert(t("Écart de dates : un nombre de jours entre 0 et 60."));
+        return;
+      }
+      imp.matchDays = days;
+      if (file && file !== imp.fileObj) { // le même objet File : déjà lu (le champ n'est pas toujours vidé)
+        if (file.size > MAX_IMPORT_BYTES) {
+          alert(t("Le fichier dépasse {n} Mio.", { n: Math.round(MAX_IMPORT_BYTES / 1024 / 1024) }));
+          return;
+        }
+        imp.file = { name: file.name, base64: await fileToBase64(file) };
+        imp.fileObj = file;
+        imp.csv = null; // autre fichier : correspondance des colonnes à revoir (celle retenue pour le compte d'abord)
+        fileInput.value = "";
+        const current = panel.querySelector(".imp-current");
+        if (current) current.remove();
+      }
+      if (!imp.file) {
+        alert(t("Choisir le fichier du relevé."));
+        return;
+      }
+      const submit = form.querySelector('button[type="submit"]');
+      submit.disabled = true;
+      $(".imp-preview").innerHTML = `<div class="loading">${t("Analyse du fichier…")}</div>`;
+      try {
+        if (form.querySelector('[name="save_days"]').checked) {
+          await this._call("update_import_settings", { match_days: days }, false);
+          form.querySelector('[name="save_days"]').checked = false;
+        }
+        const payload = { account_id: imp.accountId, content_base64: imp.file.base64, filename: imp.file.name, format: imp.format, match_days: days };
+        if (imp.csv) payload.csv = imp.csv;
+        imp.preview = await this._call("preview_bank_import", payload, true);
+        imp.choices = new Map();
+        for (const item of imp.preview.items) {
+          const sug = item.suggestion || {};
+          imp.choices.set(item.index, {
+            action: item.status === "match" ? `match:${item.match.transaction_id}` : item.status === "duplicate" ? "skip" : "create",
+            payee: sug.payee_name || "",
+            category: sug.category_id || "",
+          });
+        }
+        imp.result = null;
+        paintResult();
+        paintCsv();
+        paintPreview();
+      } catch (err) {
+        fail(err);
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      analyse();
+    });
+
+    const previewBox = $(".imp-preview");
+    previewBox.addEventListener("change", (ev) => {
+      if (ev.target.matches(".imp-show-dup")) {
+        imp.showDuplicates = ev.target.checked;
+        paintPreview();
+        return;
+      }
+      const tr = ev.target.closest("tr[data-index]");
+      if (!tr) return;
+      const c = imp.choices.get(Number(tr.dataset.index));
+      if (ev.target.matches(".imp-action")) {
+        c.action = ev.target.value;
+        const item = imp.preview.items.find((i) => i.index === Number(tr.dataset.index));
+        tr.outerHTML = rowHtml(item);
+        paintButton();
+      } else if (ev.target.matches(".imp-cat")) {
+        c.category = ev.target.value;
+      }
+    });
+    previewBox.addEventListener("input", (ev) => {
+      if (!ev.target.matches(".imp-payee")) return;
+      imp.choices.get(Number(ev.target.closest("tr").dataset.index)).payee = ev.target.value;
+    });
+    previewBox.addEventListener("click", async (ev) => {
+      const go = ev.target.closest(".imp-go");
+      if (!go) return;
+      const decisions = [];
+      for (const item of imp.preview.items) {
+        if (item.status === "duplicate" && !item.probable) continue;
+        const c = imp.choices.get(item.index);
+        if (c.action === "skip") {
+          decisions.push({ index: item.index, action: "skip" });
+        } else if (c.action.startsWith("match:")) {
+          decisions.push({ index: item.index, action: "match", transaction_id: Number(c.action.slice(6)) });
+        } else {
+          const d = { index: item.index, action: "create", category_id: c.category ? Number(c.category) : null };
+          const name = c.payee.trim();
+          const sug = item.suggestion || {};
+          if (!name) d.payee_id = null;
+          else if (sug.payee_id && name === sug.payee_name) d.payee_id = sug.payee_id;
+          else d.payee_name = name;
+          decisions.push(d);
+        }
+      }
+      go.disabled = true;
+      try {
+        const payload = {
+          account_id: imp.accountId, content_base64: imp.file.base64, filename: imp.file.name, format: imp.format,
+          match_days: imp.matchDays, decisions,
+        };
+        if (imp.csv) payload.csv = imp.csv;
+        imp.result = await this._call("import_bank_statement", payload, true);
+        imp.preview = null;
+        imp.file = null;
+        imp.csv = null;
+        imp.batches = null; // relu avec le nouveau lot
+        this._lookups = null; // tiers créés par l'import
+        this._renderActive(true); // liste et soldes à jour ; le panneau est rouvert avec le résultat
+      } catch (err) {
+        go.disabled = false;
+        alert(errMsg(err));
+      }
+    });
+    panel.addEventListener("click", async (ev) => {
+      const undo = ev.target.closest(".imp-undo");
+      if (!undo) return;
+      if (!confirm(t("Annuler cet import ? Les opérations qu'il a créées sont supprimées, celles qu'il a complétées retrouvent leur état d'avant."))) return;
+      undo.disabled = true;
+      try {
+        const res = await this._call("delete_import_batch", { batch_id: Number(undo.dataset.batch) }, true);
+        imp.result = null;
+        imp.batches = null;
+        this._lookups = null;
+        await this._renderActive(true);
+        alert(t("Import annulé : {deleted} opération(s) supprimée(s), {restored} remise(s) dans leur état d'avant.", res || { deleted: 0, restored: 0 }));
+      } catch (err) {
+        undo.disabled = false;
+        alert(errMsg(err));
+      }
+    });
+
+    paintResult();
+    paintCsv();
+    paintPreview();
+    paintHistory();
   }
 
   // --- Échéancier --------------------------------------------------------------------------------
@@ -3051,12 +3576,21 @@ class MyBankCard extends HTMLElement {
       active = -1;
       onPick(name);
     };
-    input.addEventListener("input", () => {
+    const suggest = () => {
       const value = input.value.trim().toLowerCase();
-      const matches = value.length < 3 ? [] : this._lookups.payees.filter((p) => p.active && p.name.toLowerCase().includes(value)).slice(0, 8);
+      const payees = this._lookups ? this._lookups.payees : [];
+      const matches = value.length < 3 ? [] : payees.filter((p) => p.active && p.name.toLowerCase().includes(value)).slice(0, 8);
       box.innerHTML = matches.map((p) => `<div data-name="${esc(p.name)}">${esc(p.name)}</div>`).join("");
       box.style.display = matches.length ? "block" : "none";
       active = -1;
+    };
+    input.addEventListener("input", () => {
+      suggest();
+      // Liste périmée (tiers créé depuis par cette carte ou une autre) : relue en arrière-plan, puis suggestions refaites.
+      if (this._lookupsStale || !this._lookups) {
+        // champ toujours en cours de saisie (dans le shadow DOM de la carte : activeElement de sa racine)
+        this._ensureLookups().then(() => input.getRootNode().activeElement === input && suggest()).catch(() => {});
+      }
     });
     input.addEventListener("keydown", (ev) => {
       if (!open()) return;
@@ -5258,12 +5792,15 @@ class MyBankSimpleCard extends MyBankCard {
     PROFILE_CHANGES.addEventListener("changed", this._onProfile);
     if (!this._onProfilesStale) this._onProfilesStale = () => refreshProfilesOnReturn(this);
     PROFILES_STALE.addEventListener("stale", this._onProfilesStale);
+    if (!this._onLookupsStale) this._onLookupsStale = () => (this._lookupsStale = true);
+    CHANGES.addEventListener("changed", this._onLookupsStale);
     refreshProfilesOnReturn(this);
   }
 
   disconnectedCallback() {
     if (this._onProfile) PROFILE_CHANGES.removeEventListener("changed", this._onProfile);
     if (this._onProfilesStale) PROFILES_STALE.removeEventListener("stale", this._onProfilesStale);
+    if (this._onLookupsStale) CHANGES.removeEventListener("changed", this._onLookupsStale);
   }
 
   set hass(hass) {
@@ -7180,6 +7717,78 @@ const I18N = {
     "{n} opération(s) à payer aujourd'hui : {amount}": "{n} transaction(s) to pay today: {amount}",
     "{n} opération(s) à payer dans les {days} jours : {amount}": "{n} transaction(s) to pay within {days} days: {amount}",
     "Une opération peut avoir une date limite de paiement (facultative ; une planification peut la poser sur les opérations qu'elle génère, en jours après leur date). Tant qu'elle n'est pas pointée, elle est signalée en orange quelques jours avant (délai réglé dans les options de l'intégration), puis en rouge comme impayée une fois la date limite dépassée. La pointer fait disparaître l'alerte.": "A transaction can have a payment due date (optional; a scheduled transaction can set it on the transactions it generates, as a number of days after their date). Until it is cleared, it is flagged in orange a few days before (delay set in the integration options), then in red as unpaid once the due date has passed. Clearing it removes the warning.",
+    "Action": "Action",
+    "Afficher les lignes déjà importées": "Show lines already imported",
+    "Ajustement de solde": "Balance adjustment",
+    "Ajuster le solde": "Adjust balance",
+    "Analyse du fichier…": "Reading the file…",
+    "Analyser le fichier": "Read the file",
+    "Annuler cet import": "Undo this import",
+    "Annuler cet import ? Les opérations qu'il a créées sont supprimées, celles qu'il a complétées retrouvent leur état d'avant.": "Undo this import? The transactions it created are deleted, the ones it completed go back to how they were.",
+    "Automatique": "Automatic",
+    "Choisir le fichier du relevé.": "Choose the statement file.",
+    "Colonnes du fichier CSV": "CSV file columns",
+    "Compléter l'opération du {date} : {label} ({gap})": "Complete the transaction of {date}: {label} ({gap})",
+    "Complétées": "Completed",
+    "Crédit": "Credit",
+    "Crée une opération de l'écart (frais, intérêts, carte sans relevé…) pour que le solde pointé égale le solde saisi": "Creates a transaction for the difference (fees, interest, card without a statement…) so the cleared balance equals the balance entered",
+    "Créer une opération": "Create a transaction",
+    "Créer une opération « Ajustement de solde » de {amount}, pointée et datée d'aujourd'hui, pour que le solde pointé égale le solde saisi ?": "Create a “Balance adjustment” transaction of {amount}, cleared and dated today, so the cleared balance equals the balance entered?",
+    "Créées": "Created",
+    "Débit": "Debit",
+    "Déjà importée": "Already imported",
+    "Fichier du relevé": "Statement file",
+    "Fichier lu : {name} (en choisir un autre pour le remplacer)": "File read: {name} (choose another one to replace it)",
+    "Format": "Format",
+    "Format de la date": "Date format",
+    "Ignorer cette ligne": "Skip this line",
+    "Import annulé : {deleted} opération(s) supprimée(s), {restored} remise(s) dans leur état d'avant.": "Import undone: {deleted} transaction(s) deleted, {restored} put back as they were.",
+    "Import terminé : {created} opération(s) créée(s), {matched} complétée(s), {skipped} ignorée(s).": "Import done: {created} transaction(s) created, {matched} completed, {skipped} skipped.",
+    "Importer": "Import",
+    "Importer : {create} à créer, {match} à compléter": "Import: {create} to create, {match} to complete",
+    "Importer un relevé dans « {account} »": "Import a statement into “{account}”",
+    "Importer un relevé de la banque (CSV, OFX, CAMT.053, MT940, QIF)": "Import a bank statement (CSV, OFX, CAMT.053, MT940, QIF)",
+    "Imports précédents de ce compte ({n})": "Previous imports into this account ({n})",
+    "Importé le": "Imported on",
+    "L'import se fait compte par compte : choisir un compte": "Imports are done one account at a time: choose an account",
+    "Libellé (colonnes réunies)": "Description (columns joined)",
+    "Libellé de la banque": "Bank description",
+    "Libellé de la banque : {label}": "Bank description: {label}",
+    "Lignes à sauter avant le tableau": "Lines to skip before the table",
+    "Montant (signé)": "Amount (signed)",
+    "Montant : une colonne signée, ou une colonne Débit et une colonne Crédit. Une colonne « Sens » (D/C, Af/Bij…) rend négatif un montant toujours positif.": "Amount: one signed column, or a Debit column and a Credit column. A “Direction” column (D/C, Af/Bij…) turns an always-positive amount negative.",
+    "Première ligne = noms des colonnes": "First line = column names",
+    "Relevé téléchargé sur le site de la banque : CSV, OFX/QFX, CAMT.053, MT940 ou QIF. Rien n'est enregistré avant « Importer ». Une ligne déjà importée est ignorée ; une ligne de même montant qu'une opération saisie à la main, à quelques jours près, la complète au lieu de créer un doublon.": "Statement downloaded from the bank's website: CSV, OFX/QFX, CAMT.053, MT940 or QIF. Nothing is saved before “Import”. A line already imported is skipped; a line with the same amount as a transaction entered by hand, a few days apart at most, completes it instead of creating a duplicate.",
+    "Relire avec ces colonnes": "Read again with these columns",
+    "Retenir cet écart pour les prochains imports": "Keep this window for the next imports",
+    "Référence de la banque": "Bank reference",
+    "Sens (débit / crédit)": "Direction (debit / credit)",
+    "Solde du relevé au {date} : {statement} · solde pointé du compte après import : {after} · écart : {diff}": "Statement balance on {date}: {statement} · cleared balance of the account after import: {after} · difference: {diff}",
+    "Séparateur": "Delimiter",
+    "Séparateur décimal": "Decimal separator",
+    "Tabulation": "Tab",
+    "Tout ce relevé est déjà importé.": "This whole statement is already imported.",
+    "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.": "A transaction entered by hand with the same amount, up to this many days before or after the bank's date, is taken as the same transaction.",
+    "d'après un libellé de banque identique déjà importé": "from an identical bank description already imported",
+    "d'après un libellé de banque proche déjà importé": "from a similar bank description already imported",
+    "d'après un tiers existant": "from an existing payee",
+    "même jour": "same day",
+    "nom donné par la banque (nouveau tiers)": "name given by the bank (new payee)",
+    "point (12.50)": "dot (12.50)",
+    "virgule (12,50)": "comma (12,50)",
+    "{n} j d'écart": "{n} days apart",
+    "{total} ligne(s) du {first} au {last} : {new} nouvelle(s), {match} déjà saisie(s) à la main, {duplicate} déjà importée(s).": "{total} line(s) from {first} to {last}: {new} new, {match} already entered by hand, {duplicate} already imported.",
+    "Écart de dates : un nombre de jours entre 0 et 60.": "Date window: a number of days between 0 and 60.",
+    "Écart de dates toléré (jours)": "Date window (days)",
+    "Mémoriser": "Remember",
+    "Ignorer (déjà importée)": "Skip (already imported)",
+    "Créer quand même": "Create anyway",
+    "Déjà importée depuis un autre fichier : {date} · {label}": "Already imported from another file: {date} · {label}",
+    "Dont {n} déjà importée(s) depuis un autre fichier (même montant, date proche) : ignorée(s) sauf choix contraire.": "Including {n} already imported from another file (same amount, close date): skipped unless you choose otherwise.",
+    "Fichier importé": "Imported file",
+    "Opération dans My Bank": "Transaction in My Bank",
+    "Libellé saisi": "Description entered",
+    "Ventilée": "Split",
   },
   de: {
     "Aucune opération planifiée ne correspond aux filtres.": "Keine geplante Buchung entspricht den Filtern.",
@@ -7786,6 +8395,78 @@ const I18N = {
     "{n} opération(s) à payer aujourd'hui : {amount}": "{n} Buchung(en) heute zu zahlen: {amount}",
     "{n} opération(s) à payer dans les {days} jours : {amount}": "{n} Buchung(en) innerhalb von {days} Tagen zu zahlen: {amount}",
     "Une opération peut avoir une date limite de paiement (facultative ; une planification peut la poser sur les opérations qu'elle génère, en jours après leur date). Tant qu'elle n'est pas pointée, elle est signalée en orange quelques jours avant (délai réglé dans les options de l'intégration), puis en rouge comme impayée une fois la date limite dépassée. La pointer fait disparaître l'alerte.": "Eine Buchung kann eine Zahlungsfrist haben (optional; eine geplante Buchung kann sie bei den von ihr erzeugten Buchungen setzen, in Tagen nach deren Datum). Solange sie nicht abgeglichen ist, wird sie einige Tage vorher orange markiert (Frist in den Optionen der Integration einstellbar), nach Ablauf der Zahlungsfrist dann rot als unbezahlt. Durch Abgleichen verschwindet die Warnung.",
+    "Action": "Aktion",
+    "Afficher les lignes déjà importées": "Bereits importierte Zeilen anzeigen",
+    "Ajustement de solde": "Saldoanpassung",
+    "Ajuster le solde": "Saldo anpassen",
+    "Analyse du fichier…": "Datei wird gelesen…",
+    "Analyser le fichier": "Datei lesen",
+    "Annuler cet import": "Diesen Import rückgängig machen",
+    "Annuler cet import ? Les opérations qu'il a créées sont supprimées, celles qu'il a complétées retrouvent leur état d'avant.": "Diesen Import rückgängig machen? Die angelegten Buchungen werden gelöscht, die ergänzten erhalten ihren vorherigen Stand.",
+    "Automatique": "Automatisch",
+    "Choisir le fichier du relevé.": "Kontoauszugsdatei auswählen.",
+    "Colonnes du fichier CSV": "Spalten der CSV-Datei",
+    "Compléter l'opération du {date} : {label} ({gap})": "Buchung vom {date} ergänzen: {label} ({gap})",
+    "Complétées": "Ergänzt",
+    "Crédit": "Haben",
+    "Crée une opération de l'écart (frais, intérêts, carte sans relevé…) pour que le solde pointé égale le solde saisi": "Legt eine Buchung über die Differenz an (Gebühren, Zinsen, Karte ohne Auszug…), damit der abgeglichene Saldo dem eingegebenen entspricht",
+    "Créer une opération": "Buchung anlegen",
+    "Créer une opération « Ajustement de solde » de {amount}, pointée et datée d'aujourd'hui, pour que le solde pointé égale le solde saisi ?": "Eine Buchung „Saldoanpassung“ über {amount} anlegen, abgeglichen und mit heutigem Datum, damit der abgeglichene Saldo dem eingegebenen entspricht?",
+    "Créées": "Angelegt",
+    "Débit": "Soll",
+    "Déjà importée": "Bereits importiert",
+    "Fichier du relevé": "Kontoauszugsdatei",
+    "Fichier lu : {name} (en choisir un autre pour le remplacer)": "Gelesene Datei: {name} (eine andere wählen, um sie zu ersetzen)",
+    "Format": "Format",
+    "Format de la date": "Datumsformat",
+    "Ignorer cette ligne": "Diese Zeile überspringen",
+    "Import annulé : {deleted} opération(s) supprimée(s), {restored} remise(s) dans leur état d'avant.": "Import rückgängig gemacht: {deleted} Buchung(en) gelöscht, {restored} in den vorherigen Stand zurückversetzt.",
+    "Import terminé : {created} opération(s) créée(s), {matched} complétée(s), {skipped} ignorée(s).": "Import abgeschlossen: {created} Buchung(en) angelegt, {matched} ergänzt, {skipped} übersprungen.",
+    "Importer": "Importieren",
+    "Importer : {create} à créer, {match} à compléter": "Importieren: {create} anzulegen, {match} zu ergänzen",
+    "Importer un relevé dans « {account} »": "Kontoauszug in „{account}“ importieren",
+    "Importer un relevé de la banque (CSV, OFX, CAMT.053, MT940, QIF)": "Kontoauszug der Bank importieren (CSV, OFX, CAMT.053, MT940, QIF)",
+    "Imports précédents de ce compte ({n})": "Frühere Importe dieses Kontos ({n})",
+    "Importé le": "Importiert am",
+    "L'import se fait compte par compte : choisir un compte": "Importiert wird Konto für Konto: ein Konto auswählen",
+    "Libellé (colonnes réunies)": "Buchungstext (Spalten zusammengefügt)",
+    "Libellé de la banque": "Buchungstext der Bank",
+    "Libellé de la banque : {label}": "Buchungstext der Bank: {label}",
+    "Lignes à sauter avant le tableau": "Zeilen vor der Tabelle überspringen",
+    "Montant (signé)": "Betrag (mit Vorzeichen)",
+    "Montant : une colonne signée, ou une colonne Débit et une colonne Crédit. Une colonne « Sens » (D/C, Af/Bij…) rend négatif un montant toujours positif.": "Betrag: eine Spalte mit Vorzeichen oder eine Soll- und eine Haben-Spalte. Eine Spalte „Richtung“ (S/H, D/C…) macht einen immer positiven Betrag negativ.",
+    "Première ligne = noms des colonnes": "Erste Zeile = Spaltennamen",
+    "Relevé téléchargé sur le site de la banque : CSV, OFX/QFX, CAMT.053, MT940 ou QIF. Rien n'est enregistré avant « Importer ». Une ligne déjà importée est ignorée ; une ligne de même montant qu'une opération saisie à la main, à quelques jours près, la complète au lieu de créer un doublon.": "Von der Website der Bank heruntergeladener Kontoauszug: CSV, OFX/QFX, CAMT.053, MT940 oder QIF. Vor „Importieren“ wird nichts gespeichert. Eine bereits importierte Zeile wird übersprungen; eine Zeile mit demselben Betrag wie eine manuell erfasste Buchung, höchstens wenige Tage entfernt, ergänzt diese, statt ein Duplikat anzulegen.",
+    "Relire avec ces colonnes": "Mit diesen Spalten neu lesen",
+    "Retenir cet écart pour les prochains imports": "Diesen Abstand für künftige Importe übernehmen",
+    "Référence de la banque": "Referenz der Bank",
+    "Sens (débit / crédit)": "Richtung (Soll / Haben)",
+    "Solde du relevé au {date} : {statement} · solde pointé du compte après import : {after} · écart : {diff}": "Saldo laut Auszug am {date}: {statement} · abgeglichener Kontosaldo nach dem Import: {after} · Differenz: {diff}",
+    "Séparateur": "Trennzeichen",
+    "Séparateur décimal": "Dezimaltrennzeichen",
+    "Tabulation": "Tabulator",
+    "Tout ce relevé est déjà importé.": "Dieser Kontoauszug ist bereits vollständig importiert.",
+    "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.": "Eine manuell erfasste Buchung mit gleichem Betrag, bis zu so vielen Tagen vor oder nach dem Datum der Bank, gilt als dieselbe Buchung.",
+    "d'après un libellé de banque identique déjà importé": "nach einem bereits importierten identischen Buchungstext",
+    "d'après un libellé de banque proche déjà importé": "nach einem bereits importierten ähnlichen Buchungstext",
+    "d'après un tiers existant": "nach einem vorhandenen Empfänger",
+    "même jour": "gleicher Tag",
+    "nom donné par la banque (nouveau tiers)": "von der Bank angegebener Name (neuer Empfänger)",
+    "point (12.50)": "Punkt (12.50)",
+    "virgule (12,50)": "Komma (12,50)",
+    "{n} j d'écart": "{n} Tage Abstand",
+    "{total} ligne(s) du {first} au {last} : {new} nouvelle(s), {match} déjà saisie(s) à la main, {duplicate} déjà importée(s).": "{total} Zeile(n) vom {first} bis {last}: {new} neu, {match} bereits manuell erfasst, {duplicate} bereits importiert.",
+    "Écart de dates : un nombre de jours entre 0 et 60.": "Datumsabstand: eine Anzahl Tage zwischen 0 und 60.",
+    "Écart de dates toléré (jours)": "Erlaubter Datumsabstand (Tage)",
+    "Mémoriser": "Merken",
+    "Ignorer (déjà importée)": "Überspringen (bereits importiert)",
+    "Créer quand même": "Trotzdem anlegen",
+    "Déjà importée depuis un autre fichier : {date} · {label}": "Bereits aus einer anderen Datei importiert: {date} · {label}",
+    "Dont {n} déjà importée(s) depuis un autre fichier (même montant, date proche) : ignorée(s) sauf choix contraire.": "Davon {n} bereits aus einer anderen Datei importiert (gleicher Betrag, nahes Datum): übersprungen, sofern nicht anders gewählt.",
+    "Fichier importé": "Importierte Datei",
+    "Opération dans My Bank": "Buchung in My Bank",
+    "Libellé saisi": "Erfasster Buchungstext",
+    "Ventilée": "Aufgeteilt",
   },
   es: {
     "Aucune opération planifiée ne correspond aux filtres.": "Ninguna operación programada coincide con los filtros.",
@@ -8392,6 +9073,78 @@ const I18N = {
     "{n} opération(s) à payer aujourd'hui : {amount}": "{n} movimiento(s) por pagar hoy: {amount}",
     "{n} opération(s) à payer dans les {days} jours : {amount}": "{n} movimiento(s) por pagar en {days} días: {amount}",
     "Une opération peut avoir une date limite de paiement (facultative ; une planification peut la poser sur les opérations qu'elle génère, en jours après leur date). Tant qu'elle n'est pas pointée, elle est signalée en orange quelques jours avant (délai réglé dans les options de l'intégration), puis en rouge comme impayée une fois la date limite dépassée. La pointer fait disparaître l'alerte.": "Un movimiento puede tener una fecha límite de pago (opcional; un movimiento programado puede fijarla en los movimientos que genera, en días después de su fecha). Mientras no esté liquidado, se marca en naranja unos días antes (plazo fijado en las opciones de la integración) y luego en rojo como impagado una vez pasada la fecha límite. Al liquidarlo desaparece el aviso.",
+    "Action": "Acción",
+    "Afficher les lignes déjà importées": "Mostrar las líneas ya importadas",
+    "Ajustement de solde": "Ajuste de saldo",
+    "Ajuster le solde": "Ajustar saldo",
+    "Analyse du fichier…": "Leyendo el archivo…",
+    "Analyser le fichier": "Leer el archivo",
+    "Annuler cet import": "Deshacer esta importación",
+    "Annuler cet import ? Les opérations qu'il a créées sont supprimées, celles qu'il a complétées retrouvent leur état d'avant.": "¿Deshacer esta importación? Los movimientos que creó se eliminan y los que completó vuelven a su estado anterior.",
+    "Automatique": "Automático",
+    "Choisir le fichier du relevé.": "Elige el archivo del extracto.",
+    "Colonnes du fichier CSV": "Columnas del archivo CSV",
+    "Compléter l'opération du {date} : {label} ({gap})": "Completar el movimiento del {date}: {label} ({gap})",
+    "Complétées": "Completados",
+    "Crédit": "Abono",
+    "Crée une opération de l'écart (frais, intérêts, carte sans relevé…) pour que le solde pointé égale le solde saisi": "Crea un movimiento por la diferencia (comisiones, intereses, tarjeta sin extracto…) para que el saldo punteado sea igual al introducido",
+    "Créer une opération": "Crear un movimiento",
+    "Créer une opération « Ajustement de solde » de {amount}, pointée et datée d'aujourd'hui, pour que le solde pointé égale le solde saisi ?": "¿Crear un movimiento «Ajuste de saldo» de {amount}, punteado y con fecha de hoy, para que el saldo punteado sea igual al introducido?",
+    "Créées": "Creados",
+    "Débit": "Cargo",
+    "Déjà importée": "Ya importado",
+    "Fichier du relevé": "Archivo del extracto",
+    "Fichier lu : {name} (en choisir un autre pour le remplacer)": "Archivo leído: {name} (elige otro para sustituirlo)",
+    "Format": "Formato",
+    "Format de la date": "Formato de fecha",
+    "Ignorer cette ligne": "Omitir esta línea",
+    "Import annulé : {deleted} opération(s) supprimée(s), {restored} remise(s) dans leur état d'avant.": "Importación deshecha: {deleted} movimiento(s) eliminado(s), {restored} devuelto(s) a su estado anterior.",
+    "Import terminé : {created} opération(s) créée(s), {matched} complétée(s), {skipped} ignorée(s).": "Importación terminada: {created} movimiento(s) creado(s), {matched} completado(s), {skipped} omitido(s).",
+    "Importer": "Importar",
+    "Importer : {create} à créer, {match} à compléter": "Importar: {create} por crear, {match} por completar",
+    "Importer un relevé dans « {account} »": "Importar un extracto en «{account}»",
+    "Importer un relevé de la banque (CSV, OFX, CAMT.053, MT940, QIF)": "Importar un extracto bancario (CSV, OFX, CAMT.053, MT940, QIF)",
+    "Imports précédents de ce compte ({n})": "Importaciones anteriores de esta cuenta ({n})",
+    "Importé le": "Importado el",
+    "L'import se fait compte par compte : choisir un compte": "Se importa cuenta por cuenta: elige una cuenta",
+    "Libellé (colonnes réunies)": "Concepto (columnas unidas)",
+    "Libellé de la banque": "Concepto del banco",
+    "Libellé de la banque : {label}": "Concepto del banco: {label}",
+    "Lignes à sauter avant le tableau": "Líneas que omitir antes de la tabla",
+    "Montant (signé)": "Importe (con signo)",
+    "Montant : une colonne signée, ou une colonne Débit et une colonne Crédit. Une colonne « Sens » (D/C, Af/Bij…) rend négatif un montant toujours positif.": "Importe: una columna con signo, o una columna Cargo y una columna Abono. Una columna «Sentido» (D/C, Af/Bij…) vuelve negativo un importe siempre positivo.",
+    "Première ligne = noms des colonnes": "Primera línea = nombres de columna",
+    "Relevé téléchargé sur le site de la banque : CSV, OFX/QFX, CAMT.053, MT940 ou QIF. Rien n'est enregistré avant « Importer ». Une ligne déjà importée est ignorée ; une ligne de même montant qu'une opération saisie à la main, à quelques jours près, la complète au lieu de créer un doublon.": "Extracto descargado de la web del banco: CSV, OFX/QFX, CAMT.053, MT940 o QIF. No se guarda nada antes de «Importar». Una línea ya importada se omite; una línea con el mismo importe que un movimiento introducido a mano, con pocos días de diferencia, lo completa en lugar de crear un duplicado.",
+    "Relire avec ces colonnes": "Volver a leer con estas columnas",
+    "Retenir cet écart pour les prochains imports": "Recordar este margen para las próximas importaciones",
+    "Référence de la banque": "Referencia del banco",
+    "Sens (débit / crédit)": "Sentido (cargo / abono)",
+    "Solde du relevé au {date} : {statement} · solde pointé du compte après import : {after} · écart : {diff}": "Saldo del extracto el {date}: {statement} · saldo punteado de la cuenta tras la importación: {after} · diferencia: {diff}",
+    "Séparateur": "Separador",
+    "Séparateur décimal": "Separador decimal",
+    "Tabulation": "Tabulación",
+    "Tout ce relevé est déjà importé.": "Todo este extracto ya está importado.",
+    "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.": "Un movimiento introducido a mano con el mismo importe, hasta este número de días antes o después de la fecha del banco, se considera el mismo.",
+    "d'après un libellé de banque identique déjà importé": "según un concepto bancario idéntico ya importado",
+    "d'après un libellé de banque proche déjà importé": "según un concepto bancario parecido ya importado",
+    "d'après un tiers existant": "según un beneficiario existente",
+    "même jour": "mismo día",
+    "nom donné par la banque (nouveau tiers)": "nombre dado por el banco (nuevo beneficiario)",
+    "point (12.50)": "punto (12.50)",
+    "virgule (12,50)": "coma (12,50)",
+    "{n} j d'écart": "{n} días de diferencia",
+    "{total} ligne(s) du {first} au {last} : {new} nouvelle(s), {match} déjà saisie(s) à la main, {duplicate} déjà importée(s).": "{total} línea(s) del {first} al {last}: {new} nueva(s), {match} ya introducida(s) a mano, {duplicate} ya importada(s).",
+    "Écart de dates : un nombre de jours entre 0 et 60.": "Margen de fechas: un número de días entre 0 y 60.",
+    "Écart de dates toléré (jours)": "Margen de fechas (días)",
+    "Mémoriser": "Recordar",
+    "Ignorer (déjà importée)": "Omitir (ya importado)",
+    "Créer quand même": "Crear de todos modos",
+    "Déjà importée depuis un autre fichier : {date} · {label}": "Ya importado desde otro archivo: {date} · {label}",
+    "Dont {n} déjà importée(s) depuis un autre fichier (même montant, date proche) : ignorée(s) sauf choix contraire.": "De ellos, {n} ya importado(s) desde otro archivo (mismo importe, fecha cercana): se omiten salvo que elijas otra cosa.",
+    "Fichier importé": "Archivo importado",
+    "Opération dans My Bank": "Movimiento en My Bank",
+    "Libellé saisi": "Concepto introducido",
+    "Ventilée": "Desglosado",
   },
 };
 // @@I18N-END@@

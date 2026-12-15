@@ -265,6 +265,31 @@ _ATTACHMENT_FILE = vol.Schema(
     }
 )
 
+# Import de relevés bancaires (décision 030) : fichier en base64, format deviné par défaut, correspondance
+# des colonnes pour un CSV (contrôlée par l'API), écart de dates pour reconnaître une saisie manuelle.
+_IMPORT_FORMATS = ["auto", "csv", "ofx", "camt053", "mt940", "qif"]
+_IMPORT_FILE = {
+    vol.Required("account_id"): _ID,
+    vol.Required("content_base64"): cv.string,
+    vol.Optional("filename"): cv.string,
+    vol.Optional("format"): vol.In(_IMPORT_FORMATS),
+    vol.Optional("csv"): vol.Any(None, dict),
+    vol.Optional("match_days"): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
+}
+_IMPORT_DECISION = vol.Schema(
+    {
+        vol.Required("index"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+        vol.Required("action"): vol.In(["create", "match", "skip"]),
+        vol.Optional("transaction_id"): _OPT_ID,
+        vol.Optional("payee_id"): _OPT_ID,
+        vol.Optional("payee_name"): cv.string,
+        vol.Optional("category_id"): _OPT_ID,
+        vol.Optional("label"): _TEXT,
+    }
+)
+# Services en écriture qui ne changent rien (aperçu) : pas de rafraîchissement des capteurs ensuite.
+_NO_REFRESH = {"preview_bank_import"}
+
 # (service, schema, HTTP method, path template — its {placeholders} are taken out of the body)
 _WRITE_SERVICES: list[tuple[str, vol.Schema, str, str]] = [
     # Profils (décision 028) : jeux séparés de comptes, rubriques, classes et tiers ; gérés depuis les options de l'entrée
@@ -367,6 +392,39 @@ _WRITE_SERVICES: list[tuple[str, vol.Schema, str, str]] = [
         "shared-accounts/{shared_account_id}/expenses/{expense_id}",
     ),
     ("delete_shared_expense", vol.Schema({vol.Required("shared_account_id"): _ID, vol.Required("expense_id"): _ID}), "DELETE", "shared-accounts/{shared_account_id}/expenses/{expense_id}"),
+    # Ajustement de solde : opération de l'écart entre le solde constaté et le solde calculé à une date
+    (
+        "adjust_balance",
+        vol.Schema(
+            {
+                vol.Required("account_id"): _ID,
+                vol.Required("balance"): _AMOUNT,
+                vol.Optional("date"): _DATE,
+                vol.Optional("basis"): vol.In(["total", "pointed"]),
+                vol.Optional("label"): _TEXT,
+                vol.Optional("state"): _STATE,
+                vol.Optional("category_id"): _OPT_ID,
+                vol.Optional("payee_name"): cv.string,
+            }
+        ),
+        "POST",
+        "accounts/{account_id}/adjust-balance",
+    ),
+    # Import de relevés bancaires (décision 030) ; l'aperçu passe par l'écriture (droits d'écriture requis)
+    ("preview_bank_import", vol.Schema(_IMPORT_FILE), "POST", "import/bank/preview"),
+    (
+        "import_bank_statement",
+        vol.Schema({**_IMPORT_FILE, vol.Optional("decisions"): [_IMPORT_DECISION], vol.Optional("state"): _STATE}),
+        "POST",
+        "import/bank",
+    ),
+    ("delete_import_batch", vol.Schema({vol.Required("batch_id"): _ID}), "DELETE", "import/batches/{batch_id}"),
+    (
+        "update_import_settings",
+        vol.Schema({vol.Required("match_days"): vol.All(vol.Coerce(int), vol.Range(min=0, max=60))}),
+        "PATCH",
+        "import/settings",
+    ),
 ]
 
 _READ_SERVICES: list[tuple[str, vol.Schema, str]] = [
@@ -428,6 +486,12 @@ _READ_SERVICES: list[tuple[str, vol.Schema, str]] = [
     ("get_budget_report", vol.Schema({vol.Required("budget_id"): _ID}), "budgets/{budget_id}/report"),
     ("list_shared_accounts", vol.Schema({}), "shared-accounts"),
     ("get_shared_account", vol.Schema({vol.Required("shared_account_id"): _ID}), "shared-accounts/{shared_account_id}"),
+    (
+        "list_import_batches",
+        vol.Schema({vol.Optional("account_id"): _ID, vol.Optional("limit"): vol.All(vol.Coerce(int), vol.Range(min=1, max=500))}),
+        "import/batches",
+    ),
+    ("get_import_settings", vol.Schema({}), "import/settings"),
 ]
 
 
@@ -477,7 +541,8 @@ def _register_services(hass: HomeAssistant) -> None:
                     result = await coordinator.client.delete(path)
             except MyBankApiError as err:
                 raise HomeAssistantError(str(err)) from err
-            await coordinator.async_request_refresh()
+            if name not in _NO_REFRESH:
+                await coordinator.async_request_refresh()
             return _as_response(result)
 
         return handler

@@ -108,5 +108,6 @@ class MyBankClient:
     async def put(self, path: str, data: dict) -> Any:
         return await self._request("PUT", path, json=data)
 
-    async def delete(self, path: str) -> None:
-        await self._request("DELETE", path)
+    async def delete(self, path: str) -> Any:
+        """None for a 204; the body otherwise (undoing a statement import reports what it deleted)."""
+        return await self._request("DELETE", path)

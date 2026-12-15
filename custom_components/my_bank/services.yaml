@@ -1782,3 +1782,168 @@ move_payee:
       selector:
         number:
           mode: box
+adjust_balance:
+  fields:
+    account_id:
+      required: true
+      selector:
+        number:
+          mode: box
+    balance:
+      required: true
+      selector:
+        text: {}
+    date:
+      required: false
+      selector:
+        date: {}
+    basis:
+      required: false
+      selector:
+        select:
+          options:
+          - total
+          - pointed
+          translation_key: balance_basis
+    label:
+      required: false
+      selector:
+        text: {}
+    state:
+      required: false
+      selector:
+        select:
+          options:
+          - '0'
+          - '1'
+          - '2'
+          translation_key: transaction_state
+    category_id:
+      required: false
+      selector:
+        number:
+          mode: box
+    payee_name:
+      required: false
+      selector:
+        text: {}
+preview_bank_import:
+  fields:
+    account_id:
+      required: true
+      selector:
+        number:
+          mode: box
+    content_base64:
+      required: true
+      selector:
+        text: {}
+    filename:
+      required: false
+      selector:
+        text: {}
+    format:
+      required: false
+      selector:
+        select:
+          options:
+          - auto
+          - csv
+          - ofx
+          - camt053
+          - mt940
+          - qif
+          translation_key: import_format
+    csv:
+      required: false
+      selector:
+        object: {}
+    match_days:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box
+import_bank_statement:
+  fields:
+    account_id:
+      required: true
+      selector:
+        number:
+          mode: box
+    content_base64:
+      required: true
+      selector:
+        text: {}
+    filename:
+      required: false
+      selector:
+        text: {}
+    format:
+      required: false
+      selector:
+        select:
+          options:
+          - auto
+          - csv
+          - ofx
+          - camt053
+          - mt940
+          - qif
+          translation_key: import_format
+    csv:
+      required: false
+      selector:
+        object: {}
+    match_days:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box
+    decisions:
+      required: false
+      selector:
+        object: {}
+    state:
+      required: false
+      selector:
+        select:
+          options:
+          - '0'
+          - '1'
+          - '2'
+          translation_key: transaction_state
+list_import_batches:
+  fields:
+    account_id:
+      required: false
+      selector:
+        number:
+          mode: box
+    limit:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box
+delete_import_batch:
+  fields:
+    batch_id:
+      required: true
+      selector:
+        number:
+          mode: box
+get_import_settings: {}
+update_import_settings:
+  fields:
+    match_days:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 60
+          mode: box

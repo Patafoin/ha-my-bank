@@ -1962,6 +1962,150 @@
           "description": "Number of days before the start of the month from which its occurrences are entered."
         }
       }
+    },
+    "adjust_balance": {
+      "name": "Adjust balance",
+      "description": "Records a transaction for the difference between the balance you see (statement, banking app) and the computed balance at a date. Nothing is created when they already match.",
+      "fields": {
+        "account_id": {
+          "name": "Account",
+          "description": "Account id."
+        },
+        "balance": {
+          "name": "Actual balance",
+          "description": "Balance you see at the bank on that date."
+        },
+        "date": {
+          "name": "Date",
+          "description": "Date of the balance (YYYY-MM-DD); default: today."
+        },
+        "basis": {
+          "name": "Compared balance",
+          "description": "Balance compared with the actual one: all transactions, or cleared ones only."
+        },
+        "label": {
+          "name": "Description",
+          "description": "Description of the adjustment; default: “Balance adjustment”."
+        },
+        "state": {
+          "name": "State",
+          "description": "State of the adjustment transaction (cleared by default)."
+        },
+        "category_id": {
+          "name": "Category",
+          "description": "Category id of the adjustment."
+        },
+        "payee_name": {
+          "name": "Payee",
+          "description": "Payee by name, created if it does not exist."
+        }
+      }
+    },
+    "preview_bank_import": {
+      "name": "Preview bank statement import",
+      "description": "Reads a bank statement (CSV, OFX, CAMT.053, MT940 or QIF) and tells, line by line, what importing it would do: new, already imported, or matching a transaction entered by hand. Nothing is saved.",
+      "fields": {
+        "account_id": {
+          "name": "Account",
+          "description": "Account id."
+        },
+        "content_base64": {
+          "name": "File content",
+          "description": "Statement file, base64-encoded."
+        },
+        "filename": {
+          "name": "File name",
+          "description": "Name of the file (helps detect the format)."
+        },
+        "format": {
+          "name": "Format",
+          "description": "File format; detected automatically by default."
+        },
+        "csv": {
+          "name": "CSV columns",
+          "description": "CSV only: which column holds what (delimiter, date_column, amount_column or debit_column/credit_column, label_columns…). Default: the last one used for this account, otherwise guessed."
+        },
+        "match_days": {
+          "name": "Matching window (days)",
+          "description": "A transaction entered by hand with the same amount, up to this many days before or after, is taken as the same transaction. Default: the import setting."
+        }
+      }
+    },
+    "import_bank_statement": {
+      "name": "Import bank statement",
+      "description": "Imports a bank statement into an existing account. Lines already imported are skipped; lines matching a transaction entered by hand complete it instead of creating a second one. Can be undone.",
+      "fields": {
+        "account_id": {
+          "name": "Account",
+          "description": "Account id."
+        },
+        "content_base64": {
+          "name": "File content",
+          "description": "Statement file, base64-encoded."
+        },
+        "filename": {
+          "name": "File name",
+          "description": "Name of the file (helps detect the format)."
+        },
+        "format": {
+          "name": "Format",
+          "description": "File format; detected automatically by default."
+        },
+        "csv": {
+          "name": "CSV columns",
+          "description": "CSV only: which column holds what (delimiter, date_column, amount_column or debit_column/credit_column, label_columns…). Default: the last one used for this account, otherwise guessed."
+        },
+        "match_days": {
+          "name": "Matching window (days)",
+          "description": "A transaction entered by hand with the same amount, up to this many days before or after, is taken as the same transaction. Default: the import setting."
+        },
+        "decisions": {
+          "name": "Choices per line",
+          "description": "List of (index, action: create|match|skip, transaction_id, payee_id or payee_name, category_id, label); lines left out follow the preview."
+        },
+        "state": {
+          "name": "State",
+          "description": "State of the transactions created (cleared by default: they come from the bank)."
+        }
+      }
+    },
+    "list_import_batches": {
+      "name": "List statement imports",
+      "description": "Returns the bank statement imports already done, newest first.",
+      "fields": {
+        "account_id": {
+          "name": "Account",
+          "description": "Only the imports of this account."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of imports returned."
+        }
+      }
+    },
+    "delete_import_batch": {
+      "name": "Undo statement import",
+      "description": "Undoes an import: the transactions it created are deleted, the ones it completed go back to how they were. Refused if one of them has been reconciled since.",
+      "fields": {
+        "batch_id": {
+          "name": "Import",
+          "description": "Id of the import to undo."
+        }
+      }
+    },
+    "get_import_settings": {
+      "name": "Get import settings",
+      "description": "Returns the bank statement import settings."
+    },
+    "update_import_settings": {
+      "name": "Update import settings",
+      "description": "Changes the bank statement import settings.",
+      "fields": {
+        "match_days": {
+          "name": "Matching window (days)",
+          "description": "A transaction entered by hand with the same amount, up to this many days before or after a statement line, is taken as the same transaction."
+        }
+      }
     }
   },
   "selector": {
@@ -2021,6 +2165,22 @@
         "none": "No access",
         "read": "Read only",
         "write": "Read and write"
+      }
+    },
+    "balance_basis": {
+      "options": {
+        "total": "All transactions",
+        "pointed": "Cleared only"
+      }
+    },
+    "import_format": {
+      "options": {
+        "auto": "Automatic",
+        "csv": "CSV",
+        "ofx": "OFX / QFX",
+        "camt053": "CAMT.053 (ISO 20022)",
+        "mt940": "MT940",
+        "qif": "QIF"
       }
     }
   }

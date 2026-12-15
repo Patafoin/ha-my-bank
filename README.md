@@ -222,6 +222,24 @@ Until it is cleared (☑), a transaction with a due date is flagged:
 
 The warnings show on the balance card and the dashboard tiles (count and total per account), and in the Transactions tab: a banner lists the account's transactions to pay, even outside the period shown, each with a button to clear it, and the rows get a coloured badge. `my_bank.list_due_transactions` returns the same list for automations (e.g. a reminder notification). Requires My Bank API 0.10.0.
 
+## Importing bank statements
+
+**Import** in the Transactions tab reads a statement downloaded from your bank's website — CSV, OFX/QFX, CAMT.053, MT940 or QIF — into the account shown, as often as you like:
+
+- a **preview** comes first, nothing is saved before **Import**: each line is new, already imported (skipped: re-importing an overlapping statement never creates duplicates) or matches a transaction you entered by hand — same amount, date at most a few days apart (7 by default, set in the import panel). That one is completed and cleared instead of duplicated;
+- new lines come with a suggested **payee and category**, taken from the bank descriptions already imported (numbers such as dates or invoice numbers are ignored, so `DIRECT DEBIT ACME ENERGY INV 12345` is recognised next month as `… INV 67890`), otherwise from an existing payee whose name appears in the description. Change them in the preview; what you correct is reused next time;
+- the same statement imported again in another format (the OFX, then the CSV) is recognised too: those lines are shown as already imported and skipped, unless you choose **Create anyway**;
+- the preview groups the columns from the **imported file** (date, bank description, amount) and those of the **transaction in My Bank** (description entered, payee, category), with the action in between;
+- CSV columns are guessed (date, amount or debit/credit, description…) and can be chosen by hand; the choice is remembered for the account;
+- when the file gives the closing balance (OFX, CAMT.053, MT940), the preview compares it with the cleared balance after the import;
+- an import can be **undone** (right after, or from the list of previous imports): what it created is deleted, what it completed goes back to how it was.
+
+The bank's description stays on each imported transaction (tooltip, and searched by the text filter).
+
+**Balance adjustment**: in the reconciliation helper, **Adjust balance** records a transaction for the remaining difference (fees, interest, a prepaid card with no statement to import) so that the cleared balance matches the balance entered. Service: `my_bank.adjust_balance`. An account's **opening balance** and its date are set in the account form.
+
+Requires My Bank API 0.14.0. Services: `my_bank.preview_bank_import`, `import_bank_statement`, `list_import_batches`, `delete_import_batch`, `get_import_settings`, `update_import_settings`.
+
 ## Entities
 
 No sensor is created on a new installation: choose the ones to publish in the integration options (Settings → Devices & services → My Bank → Configure). The state of a sensor can be read by **every** Home Assistant user, whatever their access to My Bank, so publish only what you use in automations or dashboards; the cards don't need any sensor. An account created later is not published until you choose it.
