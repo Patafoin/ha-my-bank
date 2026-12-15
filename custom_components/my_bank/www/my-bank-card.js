@@ -543,6 +543,9 @@ const STYLE = `
   .imp-balance { font-size: 13px; margin-bottom: 6px; color: var(--warning-color, #ffa600); }
   .imp-balance.ok { color: var(--success-color, #43a047); }
   .imp-table td { vertical-align: top; }
+  .imp-unmatched { margin-top: 16px; }
+  .imp-unmatched .imp-summary.warn { color: var(--warning-color, #ffa600); }
+  .imp-unmatched-table td { vertical-align: top; }
   .imp-table tr.imp-groups th { text-align: center; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
   .imp-table th.g-file { color: var(--primary-color); border-bottom: 2px solid var(--primary-color); }
   .imp-table th.g-ops { color: var(--success-color, #43a047); border-bottom: 2px solid var(--success-color, #43a047); }
@@ -819,8 +822,15 @@ function csvNumber(value) {
 
 // Séparateur ';' (la virgule décimale ci-dessus serait sinon ambiguë avec un ',' séparateur de
 // colonnes) ; BOM UTF-8 et fin de ligne CRLF pour qu'Excel détecte l'encodage et les lignes.
+// Cellule de texte lue comme une formule par un tableur (=, +, -, @, tabulation, retour chariot en tête) :
+// précédée d'une apostrophe. Les libellés importés viennent de la banque, donc de tiers. Un nombre reste tel quel.
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /^[=+\-@\t\r]/.test(text) && !/^[-+]?\d[\d\s.,]*$/.test(text) ? `'${text}` : text;
+}
+
 function downloadCsv(filename, headers, rows) {
-  const field = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const field = (v) => `"${csvCell(v).replace(/"/g, '""')}"`;
   const text = [headers, ...rows].map((r) => r.map(field).join(";")).join("\r\n");
   const blob = new Blob(["﻿" + text], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -3113,6 +3123,65 @@ class MyBankCard extends HTMLElement {
       btn.textContent = t("Importer : {create} à créer, {match} à compléter", n);
       btn.disabled = !n.create && !n.match;
     };
+    // Opérations du compte sur la période du relevé qu'aucune ligne ne reconnaît, selon les choix en cours : l'API
+    // les donne pour la proposition par défaut (`unmatched`) ; relier une ligne à une autre opération libère celle
+    // proposée d'abord, qui rejoint la liste (et celle choisie la quitte).
+    const unmatched = () => {
+      const p = imp.preview;
+      const known = new Map((p.unmatched || []).map((u) => [u.transaction_id, u]));
+      const used = new Set();
+      const add = (s, imported) => {
+        if (s && !known.has(s.transaction_id) && s.date >= p.first_date && s.date <= p.last_date) {
+          known.set(s.transaction_id, { ...s, imported });
+        }
+      };
+      for (const item of p.items) {
+        if (item.status === "duplicate" && !item.probable) {
+          if (item.match) used.add(item.match.transaction_id);
+          continue;
+        }
+        const action = imp.choices.get(item.index).action;
+        if (item.status === "duplicate") { // déjà importée depuis un autre fichier : la même, sauf « créer quand même »
+          if (item.match && action === "skip") used.add(item.match.transaction_id);
+          else add(item.match, true);
+          continue;
+        }
+        for (const cand of [item.match, ...item.candidates]) add(cand, false);
+        if (action.startsWith("match:")) used.add(Number(action.slice(6)));
+      }
+      return [...known.values()].filter((u) => !used.has(u.transaction_id))
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.transaction_id - b.transaction_id));
+    };
+    const paintUnmatched = () => {
+      const box = $(".imp-unmatched");
+      const p = imp.preview;
+      // API avant 0.15.0 : pas de `unmatched`, la liste serait fausse (« aucune absente ») → section masquée
+      if (!box || !p || p.error || !p.items.length || !Array.isArray(p.unmatched)) return;
+      const list = unmatched();
+      const cents = (rows) => rows.reduce((sum, u) => sum + Math.round(Number(u.amount) * 100), 0) / 100;
+      const pointed = list.filter((u) => u.state >= 1);
+      const stateLabel = (st) => (st === 2 ? t("Rapprochée") : st === 1 ? t("Pointée") : t("Non pointée"));
+      box.innerHTML = list.length ? `
+        <div class="imp-summary ${pointed.length ? "warn" : ""}">${esc(t("Dans My Bank, absentes du relevé : {n} opération(s), total {total} (dont pointées ou rapprochées : {pointed})", {
+          n: list.length, total: fmtMoney(cents(list), currency), pointed: fmtMoney(cents(pointed), currency),
+        }))}</div>
+        <div class="hint muted">${esc(t("Opérations du compte du {first} au {last} qu'aucune ligne du fichier ne reconnaît : doublon saisi à la main, opération pointée avant son passage à la banque, montant mal saisi… Quand tout le relevé est déjà dans le compte, un écart de solde vient de là.", {
+          first: frDate(p.first_date), last: frDate(p.last_date),
+        }))}</div>
+        <div class="table-wrap"><table class="imp-unmatched-table">
+          <thead><tr><th>${t("Date")}</th><th>${t("Libellé saisi")}</th><th>${t("Tiers|champ")}</th><th class="num">${t("Montant")}</th><th>${t("État")}</th></tr></thead>
+          <tbody>${list.map((u) => `<tr>
+            <td>${esc(frDate(u.date))}</td>
+            <td class="imp-label">${esc(u.label || "—")}${u.imported ? `<div class="imp-source muted">${esc(t("importée depuis un autre relevé"))}</div>` : ""}</td>
+            <td class="muted">${esc(u.payee_name || "")}</td>
+            <td class="num ${Number(u.amount) < 0 ? "neg" : "pos"}">${fmtMoney(Number(u.amount), currency)}</td>
+            <td>${esc(stateLabel(u.state))}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>`
+        : `<div class="hint muted">${esc(t("Aucune opération du compte entre le {first} et le {last} n'est absente du relevé.", {
+          first: frDate(p.first_date), last: frDate(p.last_date),
+        }))}</div>`;
+    };
     const paintPreview = () => {
       const p = imp.preview;
       const box = $(".imp-preview");
@@ -3146,8 +3215,10 @@ class MyBankCard extends HTMLElement {
           </thead>
           <tbody>${visible.map(rowHtml).join("")}</tbody>
         </table></div>` : `<div class="empty">${t("Tout ce relevé est déjà importé.")}</div>`}
+        <div class="imp-unmatched"></div>
         <div class="form-actions"><button type="button" class="imp-go"></button></div>`;
       paintButton();
+      paintUnmatched();
     };
 
     const fail = (err) => {
@@ -3231,6 +3302,7 @@ class MyBankCard extends HTMLElement {
         const item = imp.preview.items.find((i) => i.index === Number(tr.dataset.index));
         tr.outerHTML = rowHtml(item);
         paintButton();
+        paintUnmatched();
       } else if (ev.target.matches(".imp-cat")) {
         c.category = ev.target.value;
       }
@@ -7768,6 +7840,10 @@ const I18N = {
     "Séparateur décimal": "Decimal separator",
     "Tabulation": "Tab",
     "Tout ce relevé est déjà importé.": "This whole statement is already imported.",
+    "Dans My Bank, absentes du relevé : {n} opération(s), total {total} (dont pointées ou rapprochées : {pointed})": "In My Bank, not in the statement: {n} transaction(s), total {total} (cleared or reconciled: {pointed})",
+    "Opérations du compte du {first} au {last} qu'aucune ligne du fichier ne reconnaît : doublon saisi à la main, opération pointée avant son passage à la banque, montant mal saisi… Quand tout le relevé est déjà dans le compte, un écart de solde vient de là.": "Account transactions from {first} to {last} that no line of the file matches: a duplicate entered by hand, a transaction cleared before the bank posted it, a mistyped amount… When the whole statement is already in the account, a balance difference comes from here.",
+    "importée depuis un autre relevé": "imported from another statement",
+    "Aucune opération du compte entre le {first} et le {last} n'est absente du relevé.": "No account transaction between {first} and {last} is missing from the statement.",
     "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.": "A transaction entered by hand with the same amount, up to this many days before or after the bank's date, is taken as the same transaction.",
     "d'après un libellé de banque identique déjà importé": "from an identical bank description already imported",
     "d'après un libellé de banque proche déjà importé": "from a similar bank description already imported",
@@ -8446,6 +8522,10 @@ const I18N = {
     "Séparateur décimal": "Dezimaltrennzeichen",
     "Tabulation": "Tabulator",
     "Tout ce relevé est déjà importé.": "Dieser Kontoauszug ist bereits vollständig importiert.",
+    "Dans My Bank, absentes du relevé : {n} opération(s), total {total} (dont pointées ou rapprochées : {pointed})": "In My Bank, nicht im Kontoauszug: {n} Buchung(en), Summe {total} (davon abgeglichen oder abgestimmt: {pointed})",
+    "Opérations du compte du {first} au {last} qu'aucune ligne du fichier ne reconnaît : doublon saisi à la main, opération pointée avant son passage à la banque, montant mal saisi… Quand tout le relevé est déjà dans le compte, un écart de solde vient de là.": "Buchungen des Kontos vom {first} bis {last}, die keiner Zeile der Datei entsprechen: von Hand doppelt erfasst, abgeglichen bevor die Bank sie gebucht hat, falsch eingegebener Betrag… Ist der ganze Kontoauszug schon im Konto, kommt eine Saldodifferenz von hier.",
+    "importée depuis un autre relevé": "aus einem anderen Kontoauszug importiert",
+    "Aucune opération du compte entre le {first} et le {last} n'est absente du relevé.": "Keine Buchung des Kontos zwischen {first} und {last} fehlt im Kontoauszug.",
     "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.": "Eine manuell erfasste Buchung mit gleichem Betrag, bis zu so vielen Tagen vor oder nach dem Datum der Bank, gilt als dieselbe Buchung.",
     "d'après un libellé de banque identique déjà importé": "nach einem bereits importierten identischen Buchungstext",
     "d'après un libellé de banque proche déjà importé": "nach einem bereits importierten ähnlichen Buchungstext",
@@ -9124,6 +9204,10 @@ const I18N = {
     "Séparateur décimal": "Separador decimal",
     "Tabulation": "Tabulación",
     "Tout ce relevé est déjà importé.": "Todo este extracto ya está importado.",
+    "Dans My Bank, absentes du relevé : {n} opération(s), total {total} (dont pointées ou rapprochées : {pointed})": "En My Bank, ausentes del extracto: {n} operación(es), total {total} (liquidadas o conciliadas: {pointed})",
+    "Opérations du compte du {first} au {last} qu'aucune ligne du fichier ne reconnaît : doublon saisi à la main, opération pointée avant son passage à la banque, montant mal saisi… Quand tout le relevé est déjà dans le compte, un écart de solde vient de là.": "Operaciones de la cuenta del {first} al {last} que ninguna línea del archivo reconoce: duplicado introducido a mano, operación liquidada antes de pasar por el banco, importe mal introducido… Cuando todo el extracto ya está en la cuenta, una diferencia de saldo viene de aquí.",
+    "importée depuis un autre relevé": "importada desde otro extracto",
+    "Aucune opération du compte entre le {first} et le {last} n'est absente du relevé.": "Ninguna operación de la cuenta entre el {first} y el {last} falta en el extracto.",
     "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après la date de la banque, est prise pour la même opération.": "Un movimiento introducido a mano con el mismo importe, hasta este número de días antes o después de la fecha del banco, se considera el mismo.",
     "d'après un libellé de banque identique déjà importé": "según un concepto bancario idéntico ya importado",
     "d'après un libellé de banque proche déjà importé": "según un concepto bancario parecido ya importado",

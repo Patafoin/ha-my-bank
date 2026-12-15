@@ -232,6 +232,7 @@ Les alertes apparaissent sur la carte des soldes et les tuiles du tableau de bor
 - l'aperçu regroupe les colonnes du **fichier importé** (date, libellé de la banque, montant) et celles de l'**opération dans My Bank** (libellé saisi, tiers, rubrique), l'action étant entre les deux ;
 - les colonnes d'un CSV sont devinées (date, montant ou débit/crédit, libellé…) et peuvent être choisies à la main ; le choix est retenu pour le compte ;
 - quand le fichier donne le solde de fin (OFX, CAMT.053, MT940), l'aperçu le compare au solde pointé après import ;
+- sous l'aperçu, **Dans My Bank, absentes du relevé** liste les opérations du compte sur les dates du relevé qu'aucune ligne du fichier ne reconnaît (un doublon saisi à la main, une opération pointée trop tôt, un montant mal saisi), avec leur total : quand tout le relevé est déjà dans le compte mais que le solde ne correspond pas, l'écart est là (My Bank API 0.15.0) ;
 - un import s'**annule** (tout de suite, ou depuis la liste des imports précédents) : ce qu'il a créé est supprimé, ce qu'il a complété retrouve son état d'avant.
 
 Le libellé de la banque reste sur chaque opération importée (infobulle, et pris en compte par le filtre texte).

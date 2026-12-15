@@ -232,6 +232,7 @@ The warnings show on the balance card and the dashboard tiles (count and total p
 - the preview groups the columns from the **imported file** (date, bank description, amount) and those of the **transaction in My Bank** (description entered, payee, category), with the action in between;
 - CSV columns are guessed (date, amount or debit/credit, description…) and can be chosen by hand; the choice is remembered for the account;
 - when the file gives the closing balance (OFX, CAMT.053, MT940), the preview compares it with the cleared balance after the import;
+- under the preview, **In My Bank, missing from the statement** lists the account's transactions over the statement's dates that no line of the file matches (a duplicate entered by hand, a transaction cleared too early, a mistyped amount), with their total: when the whole statement is already in the account but the balance does not match, the difference is there (My Bank API 0.15.0);
 - an import can be **undone** (right after, or from the list of previous imports): what it created is deleted, what it completed goes back to how it was.
 
 The bank's description stays on each imported transaction (tooltip, and searched by the text filter).

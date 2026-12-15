@@ -232,6 +232,7 @@ Die Warnungen erscheinen auf der Saldokarte und den Kacheln der Übersicht (Anza
 - die Vorschau gruppiert die Spalten der **importierten Datei** (Datum, Buchungstext der Bank, Betrag) und die der **Buchung in My Bank** (erfasster Buchungstext, Empfänger, Kategorie), mit der Aktion dazwischen;
 - CSV-Spalten werden erraten (Datum, Betrag oder Soll/Haben, Text…) und können von Hand gewählt werden; die Wahl wird für das Konto gespeichert;
 - gibt die Datei den Schlusssaldo an (OFX, CAMT.053, MT940), vergleicht die Vorschau ihn mit dem abgeglichenen Saldo nach dem Import;
+- unter der Vorschau listet **In My Bank, nicht im Auszug** die Buchungen des Kontos im Zeitraum des Auszugs, zu denen keine Zeile der Datei passt (ein manuell erfasstes Duplikat, eine zu früh abgeglichene Buchung, ein falsch erfasster Betrag), mit ihrer Summe: ist der ganze Auszug schon im Konto, stimmt der Saldo aber nicht, liegt die Differenz dort (My Bank API 0.15.0);
 - ein Import lässt sich **rückgängig machen** (sofort oder aus der Liste früherer Importe): Angelegtes wird gelöscht, Ergänztes erhält seinen vorherigen Stand.
 
 Der Buchungstext der Bank bleibt an jeder importierten Buchung (Tooltip, und vom Textfilter durchsucht).

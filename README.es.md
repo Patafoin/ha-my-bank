@@ -232,6 +232,7 @@ Los avisos aparecen en la tarjeta de saldos y en los recuadros del panel (númer
 - la vista previa agrupa las columnas del **archivo importado** (fecha, concepto del banco, importe) y las del **movimiento en My Bank** (concepto introducido, beneficiario, categoría), con la acción en medio;
 - las columnas de un CSV se deducen (fecha, importe o cargo/abono, concepto…) y pueden elegirse a mano; la elección se recuerda para la cuenta;
 - cuando el archivo da el saldo final (OFX, CAMT.053, MT940), la vista previa lo compara con el saldo punteado tras la importación;
+- bajo la vista previa, **En My Bank, ausentes del extracto** lista los movimientos de la cuenta en las fechas del extracto que ninguna línea del archivo reconoce (un duplicado introducido a mano, un movimiento punteado demasiado pronto, un importe mal introducido), con su total: cuando todo el extracto ya está en la cuenta pero el saldo no cuadra, la diferencia está ahí (My Bank API 0.15.0);
 - una importación se puede **deshacer** (enseguida, o desde la lista de importaciones anteriores): lo creado se elimina y lo completado vuelve a su estado anterior.
 
 El concepto del banco se conserva en cada movimiento importado (información emergente, y lo busca el filtro de texto).

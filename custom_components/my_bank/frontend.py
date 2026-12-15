@@ -17,7 +17,7 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-CARD_VERSION = "0.26.8"
+CARD_VERSION = "0.27.1"
 CARD_URL_PATH = "/my_bank/my-bank-card.js"
 _REGISTERED = f"{DOMAIN}_frontend_registered"
 
