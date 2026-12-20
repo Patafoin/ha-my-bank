@@ -503,7 +503,7 @@ async def test_options_flow_explains_an_api_too_old_for_profiles(hass, aioclient
     result = await hass.config_entries.options.async_init(loaded_entry.entry_id)
     assert "profiles" not in [str(k) for k in result["data_schema"].schema]
     assert result["errors"] == {"base": "api_too_old"}
-    assert result["description_placeholders"] == {"version": "0.6.0", "minimum": "0.14.0"}
+    assert result["description_placeholders"] == {"version": "0.6.0", "minimum": "0.16.0"}
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {"users": {"default_access": "read"}, "sensors": {"ending_sensor": True, "balance_sensors": []}, "due": {"due_warning_days": 4}},
@@ -526,6 +526,22 @@ async def test_profile_services_and_filters(hass, aioclient_mock, loaded_entry):
     aioclient_mock.delete(f"{API}/profiles/2", status=204)
     await _call(hass, "delete_profile", {"profile_id": 2})
     assert _last(aioclient_mock)[:2] == ("DELETE", f"{API}/profiles/2")
+
+
+async def test_period_services(hass, aioclient_mock, loaded_entry):
+    aioclient_mock.get(f"{API}/periods", json=[{"profile_id": 1, "start_day": 1}])
+    assert (await _call(hass, "list_periods", {}, return_response=True))["items"][0]["start_day"] == 1
+    aioclient_mock.patch(f"{API}/periods/settings", json={"profile_id": 1})
+    await _call(hass, "update_period_settings", {"start_day": "25", "previous_month": True})
+    assert _last(aioclient_mock) == ("PATCH", f"{API}/periods/settings", {"start_day": 25, "previous_month": True})
+    aioclient_mock.put(f"{API}/periods/starts/2027-01", json={"profile_id": 1})
+    await _call(hass, "set_period_start", {"profile_id": 1, "month": "2027-01", "start": "2026-12-18"})
+    assert _last(aioclient_mock) == ("PUT", f"{API}/periods/starts/2027-01", {"profile_id": 1, "start": "2026-12-18"})
+    await _call(hass, "set_period_start", {"month": "2027-01"})  # sans date : retour à la règle
+    assert _last(aioclient_mock)[2] == {"start": None}
+    for bad in ({"start_day": 0}, {"start_day": 32}):
+        with pytest.raises(Exception):
+            await _call(hass, "update_period_settings", bad)
 
 
 async def test_create_transaction_and_schedule_pass_due_fields(hass, aioclient_mock, loaded_entry):

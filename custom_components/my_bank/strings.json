@@ -2106,6 +2106,52 @@
           "description": "A transaction entered by hand with the same amount, up to this many days before or after a statement line, is taken as the same transaction."
         }
       }
+    },
+    "update_period_settings": {
+      "name": "Set month start",
+      "description": "Changes the day on which the months of a profile start, for example payday. Budgets, end-of-month balances and charts follow.",
+      "fields": {
+        "profile_id": {
+          "name": "Profile",
+          "description": "Id of the profile (see List profiles); empty: the first profile, or every profile when listing."
+        },
+        "start_day": {
+          "name": "Start day",
+          "description": "Day on which each month starts (1 = calendar months; past the last day of a month: that last day)."
+        },
+        "previous_month": {
+          "name": "In the previous month",
+          "description": "On: January starts in December (25 December to 24 January). Off: January starts in January."
+        }
+      }
+    },
+    "set_period_start": {
+      "name": "Set start of one month",
+      "description": "Gives one month its own start date, for example when the salary comes early; leave the date empty to go back to the general rule.",
+      "fields": {
+        "profile_id": {
+          "name": "Profile",
+          "description": "Id of the profile (see List profiles); empty: the first profile, or every profile when listing."
+        },
+        "month": {
+          "name": "Month",
+          "description": "The month, such as 2027-01."
+        },
+        "start": {
+          "name": "Start date",
+          "description": "First day of the month, within that month or the previous one; empty: general rule."
+        }
+      }
+    },
+    "list_periods": {
+      "name": "List months",
+      "description": "Returns, for each profile, the start day, the months with their own start date, and the dates of the previous, current and next month.",
+      "fields": {
+        "profile_id": {
+          "name": "Profile",
+          "description": "Id of the profile (see List profiles); empty: the first profile, or every profile when listing."
+        }
+      }
     }
   },
   "selector": {

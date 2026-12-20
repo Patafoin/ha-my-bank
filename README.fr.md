@@ -118,7 +118,7 @@ Si les cartes n'apparaissent pas dans le sélecteur après une installation ou u
 | `budgets` | Budget mensuel par compte : prévu / réalisé, écart, copie d'un budget précédent ; un bouton **Auto** remplit les mois d'une rubrique à partir de ses opérations planifiées |
 | `recurrences` | Opérations planifiées (périodiques ou échéanciers), prochaines échéances, génération automatique ; regroupement par rubrique, filtres par compte, rubrique, tiers et libellé |
 | `shares` | Dépenses partagées d'un groupe (vacances…) : qui paie la prochaine fois, qui doit combien à qui à la fin |
-| `help` | Aide intégrée : pour commencer, pointage vs rapprochement (avec un cas pratique), concepts, rubriques vs classes, échéancier, budgets, partages |
+| `help` | Aide intégrée, une fiche courte par sujet : pour commencer, concepts, opérations, import de relevé, pointage et rapprochement, comptes et soldes, rubriques vs classes, échéancier, budgets, début des mois, partages, profils, petites cartes, accès et capteurs |
 
 ```yaml
 type: custom:my-bank-card
@@ -155,11 +155,11 @@ balances_emphasis:   # facultatif : soldes mis en emphase
 |---|---|
 | `custom:my-bank-balance-card` | `account_id`, `balances`, `balances_emphasis` — les soldes d'un compte (par défaut : prévisionnel en grand, banque, rapproché), mêmes clés que la carte principale |
 | `custom:my-bank-entry-card` | `account_id`, `fields` — saisie rapide, pré-remplie à partir du tiers ; bouton « Tous les champs » pour afficher les champs masqués |
-| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
+| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `previous`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — respect du budget mois par mois (réalisé / prévu en %, une ligne par type, 100 % en pointillés) ; les mois hors du budget choisi viennent d'un autre budget du même compte |
 | `custom:my-bank-balance-history-card` | `account_ids`, `period` — évolution du solde (courbe) d'un ou plusieurs comptes, même devise ; une carte = un graphique, composer plusieurs cartes pour séparer des comptes d'échelles ou de devises différentes ; axe des montants avec la ligne du zéro accentuée, solde de fin dans la légende, survol (ou toucher) pour lire le solde de chaque compte à cette date |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — opérations déjà saisies (datées après aujourd'hui) et échéances pas encore saisies (même vert / rouge, plus clair), par semaine ou par mois selon l'horizon ; recettes au-dessus de l'axe, dépenses en dessous, étiquette = solde de la période |
-| `custom:my-bank-category-spending-card` | `account_ids`, `period` — dépenses par rubrique (barres), le montant le plus élevé fait 100 % |
+| `custom:my-bank-category-spending-card` | `account_ids`, `period` (`month`, `previous`, `3months`, `6months`, `12months`, `year`), `display` (`bars` ou `pie`), `other_percent` — dépenses par rubrique. Barres : le montant le plus élevé fait 100 %. Camembert : les rubriques sous `other_percent` % du total (3 par défaut, 0 pour désactiver) sont regroupées dans « Autres » ; survoler ou toucher une section affiche son montant, et la liste des rubriques regroupées pour « Autres » |
 | `custom:my-bank-share-card` | — dépenses partagées |
 | `custom:my-bank-transactions-card` | `balances`, `balances_emphasis` — le volet Opérations de la carte principale seul (même code) |
 
@@ -199,6 +199,17 @@ Une opération sans rubrique n'apparaît dans aucun de ces suivis.
 À éviter : ne mettre que la classe, sans rubrique. L'analyse par véhicule fonctionnerait toujours, mais ces dépenses disparaîtraient du budget et de la carte des dépenses par rubrique. À éviter aussi : créer des rubriques « Essence véhicule A » et « Essence véhicule B ». Ça multiplie les lignes de budget pour une information que la classe donne déjà.
 
 **En résumé** : renseignez toujours la rubrique. Ajoutez une classe quand vous voulez suivre un objet, un projet ou une personne à travers plusieurs rubriques. Dans une opération ventilée, chaque ligne a sa propre rubrique et sa propre classe.
+
+## Des mois qui commencent le jour de paie
+
+Par défaut, les mois suivent le calendrier. Si vous êtes payé un autre jour, **Début des mois** (onglets Opérations et Budgets) fait commencer vos mois ce jour-là :
+
+- **une règle générale** : le jour du mois, dans le mois précédent (le 25 : janvier va du 25 décembre au 24 janvier) ou dans le mois même ;
+- **une date propre à un mois**, quand la paie arrive en avance ou en retard : dans le même panneau, ou en modifiant l'opération de la paie, **Faire commencer … à cette date**. Payé le 25 novembre, le 18 décembre puis le 25 janvier : janvier va du 18 décembre au 24 janvier, en un seul mois.
+
+Les budgets, les soldes de fin de mois, la liste des opérations et les cartes graphiques suivent, et les dates s'affichent à côté du nom du mois. Aucune opération n'est modifiée. Changer une date redécoupe aussi le réalisé des budgets passés. La saisie automatique des planifications compte toujours à partir du 1er du mois du calendrier. Le réglage appartient au profil. Le jour 1 remet les mois du calendrier.
+
+Services : `my_bank.list_periods` (renvoie aussi les dates du mois précédent, en cours et suivant), `update_period_settings`, `set_period_start`. Nécessite My Bank API 0.16.0.
 
 ## Profils
 

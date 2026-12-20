@@ -118,7 +118,7 @@ If the cards don't show up in the picker after installing or updating, force-rel
 | `budgets` | Monthly budget per account: planned vs actual, variance, copy from a previous budget; an **Auto** button fills a category's months from its scheduled transactions |
 | `recurrences` | Scheduled transactions (periodic or instalment plans), upcoming occurrences, automatic generation; grouped by category, filters by account, category, payee and description |
 | `shares` | Shared expenses of a group (holidays…): who pays next, who owes whom at the end |
-| `help` | In-app help: getting started, clearing vs reconciling (with a worked example), concepts, categories vs classes, schedules, budgets, shared expenses |
+| `help` | Built-in help, one short sheet per topic: getting started, concepts, transactions, statement import, clearing and reconciliation, accounts and balances, categories vs. classes, schedule, budgets, month start, shared expenses, profiles, small cards, access and sensors |
 
 ```yaml
 type: custom:my-bank-card
@@ -155,11 +155,11 @@ balances_emphasis:   # optional: highlighted balances
 |---|---|
 | `custom:my-bank-balance-card` | `account_id`, `balances`, `balances_emphasis` — the balances of one account (default: projected in large, bank, reconciled), same keys as the main card |
 | `custom:my-bank-entry-card` | `account_id`, `fields` — quick entry, pre-filled from the payee; an "All fields" button shows the hidden fields |
-| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
+| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `previous`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — budget adherence month by month (actual / planned in %, one line per type, 100 % dashed); months outside the chosen budget come from another budget of the same account |
 | `custom:my-bank-balance-history-card` | `account_ids`, `period` — balance history (line chart) of one or more accounts, same currency; one card = one chart, compose several cards to separate accounts of different scale or currency; value axis with an emphasised zero line, end balance in the legend, hover (or tap) to read every account's balance on that day |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — upcoming entered transactions (dated after today) and occurrences not yet entered (same green / red, lighter), by week or by month depending on the horizon; income above the axis, expenses below, label = balance of the period |
-| `custom:my-bank-category-spending-card` | `account_ids`, `period` — spending by category (bars), the highest amount is 100 % |
+| `custom:my-bank-category-spending-card` | `account_ids`, `period` (`month`, `previous`, `3months`, `6months`, `12months`, `year`), `display` (`bars` or `pie`), `other_percent` — spending by category. Bars: the highest amount is 100 %. Pie chart: categories below `other_percent` % of the total (3 by default, 0 to disable) are grouped into “Others”; hover over or tap a slice to see its amount, and the list of grouped categories for “Others” |
 | `custom:my-bank-share-card` | — shared expenses |
 | `custom:my-bank-transactions-card` | `balances`, `balances_emphasis` — the main card's Transactions tab on its own (same code) |
 
@@ -199,6 +199,17 @@ A transaction without a category shows up in none of these.
 Avoid setting only the class, without a category: the per-car analysis would still work, but these expenses would vanish from the budget and from the spending by category card. Avoid also creating "Fuel vehicle A" and "Fuel vehicle B" categories: that multiplies budget lines for information the class already gives.
 
 **In short**: always set the category. Add a class when you want to follow an object, a project or a person across several categories. In a split transaction, each line has its own category and its own class.
+
+## Months that start on payday
+
+By default, months follow the calendar. If you are paid on another day, **Month start** (Transactions and Budgets tabs) makes your months start on that day:
+
+- **a general rule**: the day of the month, in the previous month (25th: January runs from 25 December to 24 January) or in the month itself;
+- **an own date for one month**, when the salary comes early or late: in the same panel, or by editing the salary transaction, **Start … on this date**. Paid on 25 November, 18 December and 25 January: January runs from 18 December to 24 January, as a single month.
+
+Budgets, end-of-month balances, the transaction list and the chart cards follow, and the dates are shown next to the month name. No transaction is changed. Changing a date also re-splits the actual amounts of past budgets. Automatic entry of scheduled transactions still counts from the 1st of the calendar month. The setting belongs to the profile. Day 1 restores calendar months.
+
+Services: `my_bank.list_periods` (also returns the dates of the previous, current and next month), `update_period_settings`, `set_period_start`. Requires My Bank API 0.16.0.
 
 ## Profiles
 

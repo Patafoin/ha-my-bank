@@ -118,7 +118,7 @@ Wenn die Karten nach einer Installation oder einem Update nicht in der Auswahl e
 | `budgets` | Monatsbudget pro Konto: geplant / tatsächlich, Abweichung, Kopie eines früheren Budgets; eine **Auto**-Schaltfläche füllt die Monate einer Kategorie aus ihren geplanten Buchungen |
 | `recurrences` | Daueraufträge (periodisch oder Ratenpläne), anstehende Ausführungen, automatische Erzeugung; nach Kategorie gruppiert, Filter nach Konto, Kategorie, Empfänger und Bezeichnung |
 | `shares` | Geteilte Ausgaben einer Gruppe (Urlaub…): wer als Nächstes zahlt, wer wem am Ende wie viel schuldet |
-| `help` | Integrierte Hilfe: erste Schritte, Abgleich vs. Abstimmung (mit Praxisbeispiel), Konzepte, Kategorien vs. Klassen, Daueraufträge, Budgets, geteilte Ausgaben |
+| `help` | Integrierte Hilfe, ein kurzes Blatt pro Thema: erste Schritte, Konzepte, Buchungen, Kontoauszug importieren, Abgleich und Abstimmung, Konten und Salden, Kategorien vs. Klassen, Daueraufträge, Budgets, Monatsbeginn, geteilte Ausgaben, Profile, kleine Karten, Zugriff und Sensoren |
 
 ```yaml
 type: custom:my-bank-card
@@ -155,11 +155,11 @@ balances_emphasis:   # optional: hervorgehobene Salden
 |---|---|
 | `custom:my-bank-balance-card` | `account_id`, `balances`, `balances_emphasis` — die Salden eines Kontos (Standard: voraussichtlich groß, Bank, abgestimmt), gleiche Schlüssel wie die Hauptkarte |
 | `custom:my-bank-entry-card` | `account_id`, `fields` — Schnellerfassung, vorausgefüllt anhand des Empfängers; die Schaltfläche „Alle Felder“ zeigt die ausgeblendeten Felder |
-| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
+| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `previous`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — Budgeteinhaltung Monat für Monat (Ist / Plan in %, eine Linie pro Art, 100 % gestrichelt); Monate außerhalb des gewählten Budgets stammen aus einem anderen Budget desselben Kontos |
 | `custom:my-bank-balance-history-card` | `account_ids`, `period` — Kontostandsverlauf (Linie) eines oder mehrerer Konten, gleiche Währung; eine Karte = ein Diagramm, mehrere Karten kombinieren, um Konten unterschiedlicher Größenordnung oder Währung zu trennen; Betragsachse mit hervorgehobener Nulllinie, Endsaldo in der Legende, Überfahren (oder Tippen) zeigt den Saldo jedes Kontos an diesem Tag |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — bereits erfasste Buchungen (nach heute datiert) und noch nicht erfasste Ausführungen (gleiches Grün / Rot, heller), je nach Zeitraum pro Woche oder pro Monat; Einnahmen über der Achse, Ausgaben darunter, Beschriftung = Saldo des Zeitraums |
-| `custom:my-bank-category-spending-card` | `account_ids`, `period` — Ausgaben nach Kategorie (Balken), der höchste Betrag entspricht 100 % |
+| `custom:my-bank-category-spending-card` | `account_ids`, `period` (`month`, `previous`, `3months`, `6months`, `12months`, `year`), `display` (`bars` oder `pie`), `other_percent` — Ausgaben nach Kategorie. Balken: der höchste Betrag entspricht 100 %. Kreisdiagramm: Kategorien unter `other_percent` % der Summe (Standard 3, 0 zum Abschalten) werden unter „Übrige“ zusammengefasst; Überfahren oder Antippen eines Abschnitts zeigt seinen Betrag, bei „Übrige“ die Liste der Kategorien |
 | `custom:my-bank-share-card` | — geteilte Ausgaben |
 | `custom:my-bank-transactions-card` | `balances`, `balances_emphasis` — nur der Bereich Buchungen der Hauptkarte (gleicher Code) |
 
@@ -199,6 +199,17 @@ Eine Buchung ohne Kategorie taucht in keiner dieser Auswertungen auf.
 Vermeiden Sie es, nur die Klasse ohne Kategorie zu setzen: Die Auswertung pro Fahrzeug würde weiterhin funktionieren, aber diese Ausgaben würden aus dem Budget und aus der Karte Ausgaben nach Kategorie verschwinden. Vermeiden Sie auch Kategorien wie „Kraftstoff Fahrzeug A“ und „Kraftstoff Fahrzeug B“: Das vervielfacht die Budgetzeilen für eine Information, die die Klasse bereits liefert.
 
 **Kurz gesagt**: Setzen Sie immer die Kategorie. Fügen Sie eine Klasse hinzu, wenn Sie einen Gegenstand, ein Projekt oder eine Person über mehrere Kategorien hinweg verfolgen möchten. In einer aufgeteilten Buchung hat jede Zeile ihre eigene Kategorie und ihre eigene Klasse.
+
+## Monate, die am Zahltag beginnen
+
+Standardmäßig folgen die Monate dem Kalender. Wenn Sie an einem anderen Tag bezahlt werden, lässt **Monatsbeginn** (Tabs Buchungen und Budgets) Ihre Monate an diesem Tag beginnen:
+
+- **eine allgemeine Regel**: der Tag, im Vormonat (25.: der Januar geht vom 25. Dezember bis zum 24. Januar) oder im Monat selbst;
+- **ein eigenes Datum für einen Monat**, wenn das Gehalt früher oder später kommt: im selben Bereich oder beim Bearbeiten der Gehaltsbuchung, **… an diesem Datum beginnen lassen**. Bezahlt am 25. November, 18. Dezember und 25. Januar: Der Januar geht vom 18. Dezember bis zum 24. Januar, als ein einziger Monat.
+
+Budgets, Salden zum Monatsende, die Buchungsliste und die Diagrammkarten richten sich danach; die Daten stehen neben dem Monatsnamen. Keine Buchung wird geändert. Eine Datumsänderung teilt auch die Ist-Beträge vergangener Budgets neu auf. Die automatische Buchung zählt weiterhin ab dem 1. des Kalendermonats. Die Einstellung gehört zum Profil. Tag 1 stellt die Kalendermonate wieder her.
+
+Dienste: `my_bank.list_periods` (liefert auch die Daten des vorherigen, aktuellen und nächsten Monats), `update_period_settings`, `set_period_start`. Erfordert My Bank API 0.16.0.
 
 ## Profile
 

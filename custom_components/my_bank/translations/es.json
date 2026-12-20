@@ -2106,6 +2106,52 @@
           "description": "Un movimiento introducido a mano con el mismo importe, hasta este número de días antes o después de una línea del extracto, se considera el mismo."
         }
       }
+    },
+    "update_period_settings": {
+      "name": "Configurar el inicio de mes",
+      "description": "Cambia el día en que empiezan los meses de un perfil, por ejemplo el día de cobro. Presupuestos, saldos a fin de mes y gráficos se adaptan.",
+      "fields": {
+        "profile_id": {
+          "name": "Perfil",
+          "description": "Id. del perfil (véase la lista de perfiles); vacío: el primer perfil, o todos los perfiles al listar."
+        },
+        "start_day": {
+          "name": "Día de inicio",
+          "description": "Día en que empieza cada mes (1 = meses del calendario; después del último día del mes: ese último día)."
+        },
+        "previous_month": {
+          "name": "En el mes anterior",
+          "description": "Activado: enero empieza en diciembre (del 25 de diciembre al 24 de enero). Desactivado: enero empieza en enero."
+        }
+      }
+    },
+    "set_period_start": {
+      "name": "Configurar el inicio de un mes",
+      "description": "Da a un mes su propia fecha de inicio, por ejemplo cuando la nómina llega antes; fecha vacía: vuelve a la regla general.",
+      "fields": {
+        "profile_id": {
+          "name": "Perfil",
+          "description": "Id. del perfil (véase la lista de perfiles); vacío: el primer perfil, o todos los perfiles al listar."
+        },
+        "month": {
+          "name": "Mes",
+          "description": "El mes, por ejemplo 2027-01."
+        },
+        "start": {
+          "name": "Fecha de inicio",
+          "description": "Primer día del mes, dentro de ese mes o del anterior; vacío: regla general."
+        }
+      }
+    },
+    "list_periods": {
+      "name": "Listar los meses",
+      "description": "Devuelve, por perfil, el día de inicio, los meses con fecha de inicio propia y las fechas del mes anterior, actual y siguiente.",
+      "fields": {
+        "profile_id": {
+          "name": "Perfil",
+          "description": "Id. del perfil (véase la lista de perfiles); vacío: el primer perfil, o todos los perfiles al listar."
+        }
+      }
     }
   },
   "selector": {

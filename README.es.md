@@ -118,7 +118,7 @@ Si las tarjetas no aparecen en el selector después de instalar o actualizar, fu
 | `budgets` | Presupuesto mensual por cuenta: previsto frente a real, diferencia y copia de un presupuesto anterior; un botón **Auto** rellena los meses de una categoría a partir de sus movimientos programados |
 | `recurrences` | Movimientos programados (periódicos o a plazos), próximos vencimientos y generación automática; agrupados por categoría, filtros por cuenta, categoría, beneficiario y concepto |
 | `shares` | Gastos compartidos de un grupo (vacaciones…): quién paga la próxima vez y quién debe a quién al final |
-| `help` | Ayuda en la aplicación: primeros pasos, liquidación y conciliación (con un ejemplo práctico), conceptos, categorías y clases, programaciones, presupuestos y gastos compartidos |
+| `help` | Ayuda integrada, una ficha breve por tema: primeros pasos, conceptos, operaciones, importar un extracto, liquidación y conciliación, cuentas y saldos, categorías y clases, planificación, presupuestos, inicio de mes, gastos compartidos, perfiles, tarjetas pequeñas, acceso y sensores |
 
 ```yaml
 type: custom:my-bank-card
@@ -155,11 +155,11 @@ balances_emphasis:   # opcional: saldos destacados
 |---|---|
 | `custom:my-bank-balance-card` | `account_id`, `balances`, `balances_emphasis` — los saldos de una cuenta (por defecto: previsto en grande, banco, conciliado), mismas claves que la tarjeta principal |
 | `custom:my-bank-entry-card` | `account_id`, `fields` — entrada rápida, con campos rellenados a partir del beneficiario; el botón «Todos los campos» muestra los campos ocultos |
-| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `cumul`, `all`), `collapse_level` |
+| `custom:my-bank-budget-card` | `budget_id`, `levels`, `period` (`month`, `previous`, `cumul`, `all`), `collapse_level` |
 | `custom:my-bank-budget-trend-card` | `budget_id`, `period` (`12months`, `6months`, `year`, `last_year`, `budget`), `kinds` (`income`, `expense`, `savings`) — cumplimiento del presupuesto mes a mes (real / previsto en %, una línea por tipo, 100 % discontinuo); los meses fuera del presupuesto elegido salen de otro presupuesto de la misma cuenta |
 | `custom:my-bank-balance-history-card` | `account_ids`, `period` — historial de saldos (gráfico de líneas) de una o varias cuentas, misma moneda; una tarjeta = un gráfico, combina varias tarjetas para separar cuentas de escalas o monedas distintas; eje de importes con la línea del cero resaltada, saldo final en la leyenda, al pasar el ratón (o tocar) se lee el saldo de cada cuenta ese día |
 | `custom:my-bank-upcoming-charge-card` | `account_ids`, `horizon` — operaciones ya registradas (con fecha posterior a hoy) y vencimientos aún no registrados (mismo verde / rojo, más claro), por semana o por mes según el horizonte; ingresos por encima del eje, gastos por debajo, etiqueta = saldo del periodo |
-| `custom:my-bank-category-spending-card` | `account_ids`, `period` — gastos por categoría (barras); el importe más alto equivale al 100 % |
+| `custom:my-bank-category-spending-card` | `account_ids`, `period` (`month`, `previous`, `3months`, `6months`, `12months`, `year`), `display` (`bars` o `pie`), `other_percent` — gastos por categoría. Barras: el importe más alto equivale al 100 %. Gráfico circular: las categorías por debajo del `other_percent` % del total (3 por defecto, 0 para desactivarlo) se agrupan en «Otros»; al pasar el ratón o tocar una sección se ve su importe y, en «Otros», la lista de categorías |
 | `custom:my-bank-share-card` | — gastos compartidos |
 | `custom:my-bank-transactions-card` | `balances`, `balances_emphasis` — solo la pestaña Operaciones de la tarjeta principal (mismo código) |
 
@@ -199,6 +199,17 @@ Un movimiento sin categoría no aparece en ninguno de estos apartados.
 Evita asignar solo una clase sin categoría: el análisis por coche seguiría funcionando, pero esos gastos desaparecerían del presupuesto y de la tarjeta de gastos por categoría. Evita también crear las categorías «Combustible vehículo A» y «Combustible vehículo B»: multiplicarían las líneas del presupuesto para representar algo que la clase ya permite analizar.
 
 **En resumen**: asigna siempre una categoría. Añade una clase cuando quieras hacer seguimiento de un objeto, un proyecto o una persona en varias categorías. En un movimiento desglosado, cada línea tiene su propia categoría y su propia clase.
+
+## Meses que empiezan el día de cobro
+
+Por defecto, los meses siguen el calendario. Si cobras otro día, **Inicio de mes** (pestañas Operaciones y Presupuestos) hace que tus meses empiecen ese día:
+
+- **una regla general**: el día, en el mes anterior (25: enero va del 25 de diciembre al 24 de enero) o en el propio mes;
+- **una fecha propia para un mes**, cuando la nómina llega antes o después: en el mismo panel, o al modificar la operación de la nómina, **Hacer que … empiece en esta fecha**. Cobros el 25 de noviembre, el 18 de diciembre y el 25 de enero: enero va del 18 de diciembre al 24 de enero, como un solo mes.
+
+Los presupuestos, los saldos a fin de mes, la lista de operaciones y las tarjetas de gráficos se adaptan, y las fechas aparecen junto al nombre del mes. No se modifica ninguna operación. Cambiar una fecha también redistribuye lo real de los presupuestos pasados. El registro automático sigue contando desde el día 1 del mes del calendario. El ajuste pertenece al perfil. El día 1 restablece los meses del calendario.
+
+Servicios: `my_bank.list_periods` (también devuelve las fechas del mes anterior, actual y siguiente), `update_period_settings`, `set_period_start`. Requiere My Bank API 0.16.0.
 
 ## Perfiles
 

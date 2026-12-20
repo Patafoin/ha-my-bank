@@ -2106,6 +2106,52 @@
           "description": "Eine manuell erfasste Buchung mit gleichem Betrag bis zu so vielen Tagen vor oder nach einer Auszugszeile gilt als dieselbe Buchung."
         }
       }
+    },
+    "update_period_settings": {
+      "name": "Monatsbeginn festlegen",
+      "description": "Ändert den Tag, an dem die Monate eines Profils beginnen, zum Beispiel den Zahltag. Budgets, Salden zum Monatsende und Diagramme richten sich danach.",
+      "fields": {
+        "profile_id": {
+          "name": "Profil",
+          "description": "ID des Profils (siehe Profile auflisten); leer: das erste Profil, beim Auflisten alle Profile."
+        },
+        "start_day": {
+          "name": "Starttag",
+          "description": "Tag, an dem jeder Monat beginnt (1 = Kalendermonate; nach dem letzten Tag eines Monats: dieser letzte Tag)."
+        },
+        "previous_month": {
+          "name": "Im Vormonat",
+          "description": "Ein: Der Januar beginnt im Dezember (25. Dezember bis 24. Januar). Aus: Der Januar beginnt im Januar."
+        }
+      }
+    },
+    "set_period_start": {
+      "name": "Beginn eines Monats festlegen",
+      "description": "Gibt einem Monat ein eigenes Startdatum, zum Beispiel wenn das Gehalt früher kommt; leeres Datum: zurück zur allgemeinen Regel.",
+      "fields": {
+        "profile_id": {
+          "name": "Profil",
+          "description": "ID des Profils (siehe Profile auflisten); leer: das erste Profil, beim Auflisten alle Profile."
+        },
+        "month": {
+          "name": "Monat",
+          "description": "Der Monat, zum Beispiel 2027-01."
+        },
+        "start": {
+          "name": "Startdatum",
+          "description": "Erster Tag des Monats, in diesem oder im vorherigen Monat; leer: allgemeine Regel."
+        }
+      }
+    },
+    "list_periods": {
+      "name": "Monate auflisten",
+      "description": "Gibt je Profil den Starttag, die Monate mit eigenem Startdatum und die Daten des vorherigen, aktuellen und nächsten Monats zurück.",
+      "fields": {
+        "profile_id": {
+          "name": "Profil",
+          "description": "ID des Profils (siehe Profile auflisten); leer: das erste Profil, beim Auflisten alle Profile."
+        }
+      }
     }
   },
   "selector": {

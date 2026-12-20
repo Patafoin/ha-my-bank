@@ -296,6 +296,19 @@ _WRITE_SERVICES: list[tuple[str, vol.Schema, str, str]] = [
     ("create_profile", vol.Schema({vol.Required("name"): cv.string, vol.Optional("position"): vol.Coerce(int)}), "POST", "profiles"),
     ("update_profile", vol.Schema({vol.Required("profile_id"): _ID, vol.Optional("name"): cv.string, vol.Optional("position"): vol.Coerce(int)}), "PATCH", "profiles/{profile_id}"),
     ("delete_profile", vol.Schema({vol.Required("profile_id"): _ID}), "DELETE", "profiles/{profile_id}"),
+    # Périodes (décision 031) : jour de début des mois d'un profil, date propre à un mois (vide = retour à la règle)
+    (
+        "update_period_settings",
+        vol.Schema({**_PROFILE, vol.Optional("start_day"): vol.All(vol.Coerce(int), vol.Range(min=1, max=31)), vol.Optional("previous_month"): cv.boolean}),
+        "PATCH",
+        "periods/settings",
+    ),
+    (
+        "set_period_start",
+        vol.Schema({**_PROFILE, vol.Required("month"): _MONTH, vol.Optional("start", default=None): vol.Any(None, _DATE)}),
+        "PUT",
+        "periods/starts/{month}",
+    ),
     ("create_account", vol.Schema({vol.Required("name"): cv.string, **_PROFILE, **_ACCOUNT_FIELDS}), "POST", "accounts"),
     ("update_account", vol.Schema({vol.Required("account_id"): _ID, vol.Optional("name"): cv.string, **_ACCOUNT_FIELDS}), "PATCH", "accounts/{account_id}"),
     ("delete_account", vol.Schema({vol.Required("account_id"): _ID}), "DELETE", "accounts/{account_id}"),
@@ -429,6 +442,7 @@ _WRITE_SERVICES: list[tuple[str, vol.Schema, str, str]] = [
 
 _READ_SERVICES: list[tuple[str, vol.Schema, str]] = [
     ("list_profiles", vol.Schema({}), "profiles"),
+    ("list_periods", vol.Schema({**_PROFILE}), "periods"),
     ("list_accounts", vol.Schema({vol.Optional("date"): _DATE, vol.Optional("include_closed"): cv.boolean, **_PROFILE}), "accounts"),
     ("list_categories", vol.Schema({**_PROFILE}), "categories"),
     ("list_classes", vol.Schema({**_PROFILE}), "classes"),

@@ -82,6 +82,7 @@ const UNITS = {
 const RANGES = [
   { key: "month", get label() { return t("Mois en cours et à venir"); } },
   { key: "month_strict", get label() { return t("Mois en cours strict"); } }, // borne « Au » au dernier jour du mois
+  { key: "previous", get label() { return t("Mois précédent"); } },
   { key: "3months", get label() { return t("3 derniers mois"); } },
   { key: "12months", get label() { return t("12 derniers mois"); } },
   { key: "year", get label() { return t("Année en cours"); } },
@@ -151,6 +152,7 @@ function myBankProfiles(hass) {
     conn.addEventListener("ready", () => {
       PROFILES.delete(conn);
       DUE.delete(conn);
+      PERIODS.delete(conn);
       PROFILES_STALE.dispatchEvent(new Event("stale"));
     });
   }
@@ -172,6 +174,83 @@ function myBankProfiles(hass) {
     );
   PROFILES.set(conn, entry);
   return entry.promise;
+}
+
+// Périodes (décision 031) : un « mois » peut commencer un autre jour que le 1er (jour de paie). Une règle par profil et
+// des dates propres à certains mois, réglées depuis la carte, lues une fois pour toutes les cartes de la connexion.
+// Le calcul des bornes est le même que celui de l'API (periods.py). Service indisponible : mois du calendrier.
+const CALENDAR_RULE = { profile_id: null, start_day: 1, previous_month: true, starts: new Map() };
+const PERIODS = new WeakMap();
+const PERIODS_LAST = new WeakMap(); // dernières règles lues avec succès, par connexion (échec passager)
+const PERIODS_REFRESH_MS = 5 * 60 * 1000;
+const PERIOD_CHANGES = new EventTarget(); // un début de mois vient de changer : toutes les cartes sont à redessiner
+function myBankPeriods(hass) {
+  const conn = hass.connection;
+  const cached = PERIODS.get(conn);
+  if (cached && Date.now() - cached.at < PERIODS_REFRESH_MS) return cached.promise;
+  const entry = { at: Date.now() };
+  entry.promise = conn
+    .sendMessagePromise({ type: "call_service", domain: "my_bank", service: "list_periods", service_data: {}, return_response: true })
+    .then(
+      (res) => {
+        const items = (res && res.response && res.response.items) || [];
+        const rules = new Map(items.map((p) => [p.profile_id, { ...p, starts: new Map(p.starts.map((x) => [x.month, x.start])) }]));
+        PERIODS_LAST.set(conn, rules);
+        return rules;
+      },
+      () => {
+        if (PERIODS.get(conn) === entry) PERIODS.delete(conn);
+        return PERIODS_LAST.get(conn) || new Map();
+      },
+    );
+  PERIODS.set(conn, entry);
+  return entry.promise;
+}
+
+// Début d'un mois ("2027-01") donné par la seule règle ; jour absent du mois (31, 30, 29) : son dernier jour.
+function ruleStart(rule, ym) {
+  if (rule.start_day === 1) return `${ym}-01`;
+  const [y, m] = (rule.previous_month ? addMonths(ym, -1) : ym).split("-").map(Number);
+  return isoDate(new Date(y, m - 1, Math.min(rule.start_day, new Date(y, m, 0).getDate())));
+}
+
+function periodStart(rule, ym) {
+  return rule.starts.get(ym) || ruleStart(rule, ym);
+}
+
+// Dernier jour compris : la veille du début du mois suivant.
+function periodEnd(rule, ym) {
+  const [y, m, d] = periodStart(rule, addMonths(ym, 1)).split("-").map(Number);
+  return isoDate(new Date(y, m - 1, d - 1));
+}
+
+// Mois dont la période contient une date. Un début tombe dans le mois même ou celui d'avant, une fin au plus tard dans le mois.
+function periodMonth(rule, iso) {
+  const ym = iso.slice(0, 7);
+  if (rule.start_day === 1 && !rule.starts.size) return ym;
+  for (const n of [1, 0, -1]) {
+    const m = addMonths(ym, n);
+    if (periodStart(rule, m) <= iso) return m;
+  }
+  return addMonths(ym, -2);
+}
+
+// " (18 déc. – 24 janv.)" pour un mois qui ne suit pas le calendrier, "" sinon.
+function periodDates(rule, ym) {
+  const start = periodStart(rule, ym);
+  const end = periodEnd(rule, ym);
+  const [y, m] = ym.split("-").map(Number);
+  return start === `${ym}-01` && end === isoDate(new Date(y, m, 0)) ? "" : ` (${axisDate(start)} – ${axisDate(end)})`;
+}
+
+// Mois auquel une date servirait de début : celui dont le début prévu par la règle en est le plus proche.
+function nearestPeriod(rule, iso) {
+  const gap = (ym) => Math.abs(new Date(ruleStart(rule, ym)) - new Date(iso));
+  return [1, 0, -1].map((n) => addMonths(iso.slice(0, 7), n)).reduce((a, b) => (gap(b) < gap(a) ? b : a));
+}
+
+function budgetCovers(b, ym) {
+  return b.start_month.slice(0, 7) <= ym && b.end_month.slice(0, 7) >= ym;
 }
 
 // Profil affiché : celui choisi dans ce navigateur s'il existe encore, sinon le premier (profil par défaut).
@@ -519,7 +598,7 @@ const STYLE = `
   .tx-filters { margin-bottom: 8px; }
   .tx-filters form.entity-form { margin-top: 0; }
   .tx-count { font-size: 13px; color: var(--secondary-text-color); margin-bottom: 8px; }
-  .tx-recon-btn.active { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .tx-recon-btn.active, .periods-btn.active { background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .tx-recon {
     display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; padding: 8px 12px;
     background: var(--secondary-background-color); border-radius: 8px;
@@ -681,6 +760,22 @@ const STYLE = `
   table.dash-budget { margin-bottom: 4px; }
   table.dash-budget td { padding: 4px 8px; }
   table.dash-budget td.bar { width: 120px; }
+  .periods-panel { border: 1px solid var(--divider-color); border-radius: 8px; padding: 12px; margin: 8px 0; font-size: 14px; }
+  .periods-panel .panel-title { display: block; margin-bottom: 8px; }
+  .periods-panel p { margin: 6px 0; }
+  .periods-panel td, .periods-panel th { padding-left: 4px; padding-right: 4px; }
+  .periods-panel input, .periods-panel select { padding: 8px; border: 1px solid var(--divider-color); border-radius: 4px; background: var(--card-background-color); color: var(--primary-text-color); font-size: 14px; min-height: 36px; box-sizing: border-box; }
+  .periods-panel input.custom { border-color: var(--primary-color); }
+  .periods-panel table { width: auto; }
+  .periods-panel td.actions { white-space: nowrap; }
+  .periods-panel td.actions button { min-width: 36px; padding-left: 6px; padding-right: 6px; }
+  .periods-panel tr.p-current td { font-weight: 500; }
+  .periods-panel .p-day { width: 64px; text-align: right; }
+  .p-rule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .periods-panel button:not(.secondary):not(.cancel), .tx-period button { padding: 8px 12px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; min-height: 36px; }
+  .periods-panel button:not(.secondary):not(.cancel) { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .periods-panel [hidden] { display: none !important; }
+  .tx-period { margin: 0 0 12px; font-size: 14px; }
   .tx-back { background: none !important; color: var(--primary-color) !important; padding-left: 0 !important; }
   .pbar { position: relative; width: 110px; height: 16px; border-radius: 8px; background: var(--secondary-background-color); overflow: hidden; }
   .pbar > div { height: 100%; background: var(--primary-color); opacity: 0.55; }
@@ -711,12 +806,6 @@ let NUMBER = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumF
 setLanguage(null); // langue de la page en attendant `hass` (HA renseigne <html lang>)
 
 const SUB_HELP = () => t("Avec une rubrique choisie : cochée, la liste montre aussi les opérations de ses sous-rubriques, à tous les niveaux ; décochée, seulement celles rattachées directement à la rubrique. Le total ne compte que la part de ces rubriques dans les opérations ventilées.");
-
-// Dernier jour du mois en cours (borne « Au » du mois strict, solde prévisionnel fin de mois).
-function monthEndIso() {
-  const now = new Date();
-  return isoDate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-}
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -909,6 +998,11 @@ function monthLabel(ym, style) {
   return new Date(y, m - 1, 1).toLocaleDateString(LOCALE, { month: style, year: style === "short" ? "2-digit" : "numeric" });
 }
 
+// "janvier 2027", suivi de ses dates s'il ne suit pas le calendrier : "janvier 2027 (18 déc. – 24 janv.)".
+function periodLabel(rule, ym, style) {
+  return monthLabel(ym, style) + periodDates(rule, ym);
+}
+
 function errMsg(err) {
   if (err && (err.code === "unauthorized" || err.message === "Unauthorized")) {
     return t("Action refusée : votre compte Home Assistant n'a pas les droits nécessaires sur My Bank.");
@@ -1056,12 +1150,22 @@ class MyBankCard extends HTMLElement {
     // Écriture faite ailleurs sur la page (tiers, compte, rubrique créés dans une autre carte) : listes à relire.
     if (!this._onLookupsStale) this._onLookupsStale = () => (this._lookupsStale = true);
     CHANGES.addEventListener("changed", this._onLookupsStale);
+    this._watchPeriods(true);
     // retour sur la vue du tableau de bord (nouvelle entrée d'historique) : y noter l'écran affiché
     if (this._hass && this._bodyEl) this._navCommit(true);
     refreshProfilesOnReturn(this);
   }
 
+  // Un début de mois changé dans une carte de la page : redessinée, sauf saisie en cours (les dates suivront).
+  _watchPeriods(on) {
+    if (!this._onPeriods) this._onPeriods = () => {
+      if (this._hass && !this._noPeriods && !this._bodyEl.querySelector("[data-dirty]")) this._renderActive(true);
+    };
+    PERIOD_CHANGES[on ? "addEventListener" : "removeEventListener"]("changed", this._onPeriods);
+  }
+
   disconnectedCallback() {
+    this._watchPeriods(false);
     if (this._onPopState) window.removeEventListener("popstate", this._onPopState);
     if (this._onProfile) PROFILE_CHANGES.removeEventListener("changed", this._onProfile);
     if (this._onProfilesStale) PROFILES_STALE.removeEventListener("stale", this._onProfilesStale);
@@ -1104,6 +1208,10 @@ class MyBankCard extends HTMLElement {
     if (!/^(list|get|search|preview)_/.test(service)) {
       DUE.delete(this._hass.connection); // une écriture a pu changer une date limite ou un pointage
       notifyChange();
+    }
+    if (service === "update_period_settings" || service === "set_period_start") {
+      PERIODS.delete(this._hass.connection);
+      PERIOD_CHANGES.dispatchEvent(new Event("changed"));
     }
     return wantResponse ? res && res.response : res;
   }
@@ -1232,6 +1340,7 @@ class MyBankCard extends HTMLElement {
       return;
     }
     await this._syncProfiles();
+    this._periodRules = await myBankPeriods(this._hass);
     // L'échéancier rafraîchit lui-même le bandeau « arrive à terme » avec ses propres données.
     if (!this._noAlerts && this._active !== "recurrences" && Date.now() - this._alertsAt > TERM_REFRESH_MS) this._refreshAlerts();
     try {
@@ -1469,10 +1578,142 @@ class MyBankCard extends HTMLElement {
     this.scrollIntoView({ block: "start" });
   }
 
+  // --- Périodes (décision 031) -------------------------------------------------------------------
+
+  // Règle du profil d'un compte, sinon du profil affiché ; avec un seul profil, la sienne.
+  _rule(accountId) {
+    const rules = this._periodRules || new Map();
+    const account = accountId != null && this._lookups ? this._lookups.account.get(accountId) : null;
+    const id = (account && account.profile_id) ?? this._profileScope;
+    return rules.get(id) || (rules.size === 1 ? [...rules.values()][0] : CALENDAR_RULE);
+  }
+
+  // Mois en cours ("2027-01") : celui dont la période contient aujourd'hui.
+  _currentMonth(accountId) {
+    return periodMonth(this._rule(accountId), isoDate(new Date()));
+  }
+
   // "2026-10" → bornes du mois, pour une période de suivi de budget.
-  _monthBounds(first, last) {
-    const [y, m] = last.split("-").map(Number);
-    return { start: `${first}-01`, end: isoDate(new Date(y, m, 0)) };
+  _monthBounds(first, last, accountId) {
+    const rule = this._rule(accountId);
+    return { start: periodStart(rule, first), end: periodEnd(rule, last) };
+  }
+
+  // Panneau « Début des mois » (volets Opérations et Budgets) : la règle, puis les mois proches avec leur date de début.
+  _periodsPanelHtml() {
+    if (!this._periodsOpen) return "";
+    const rule = this._rule();
+    const current = this._currentMonth();
+    const months = [...new Set([...rule.starts.keys(), ...monthRange(addMonths(current, -2), addMonths(current, 6))])].sort();
+    const rows = months.map((m) => {
+      const custom = rule.starts.has(m);
+      return `<tr data-month="${m}" class="${m === current ? "p-current" : ""}">
+          <td title="${esc(monthLabel(m, "long"))}">${esc(monthLabel(m, "short"))}${m === current ? ` <span class="badge">${t("en cours")}</span>` : ""}</td>
+          <td><input type="date" class="p-start ${custom ? "custom" : ""}" aria-label="${esc(t("Commence le"))}" value="${periodStart(rule, m)}"></td>
+          <td>${esc(axisDate(periodEnd(rule, m)))}</td>
+          <td class="actions"><button type="button" class="p-save" title="${esc(t("Enregistrer"))}" hidden>✓</button>${custom ? `<button type="button" class="secondary p-reset" title="${esc(t("Revenir à la règle générale pour ce mois"))}">↺</button>` : ""}</td>
+        </tr>`;
+    }).join("");
+    return `<div class="periods-panel">
+        <span class="panel-title">${t("Début des mois")}</span>
+        <p>${t("Fais commencer tes mois le jour de ta paie plutôt que le 1er. Budgets, soldes de fin de mois, listes et graphiques suivent.")}</p>
+        <div class="p-rule">
+          <label class="check-inline">${t("Chaque mois commence le")} <input type="number" class="p-day" min="1" max="31" value="${rule.start_day}"></label>
+          <select class="p-prev" aria-label="${esc(t("Chaque mois commence le"))}" ${rule.start_day === 1 ? "hidden" : ""}>
+            <option value="1" ${rule.previous_month ? "selected" : ""}>${t("du mois précédent")}</option>
+            <option value="0" ${rule.previous_month ? "" : "selected"}>${t("du mois même")}</option>
+          </select>
+          <button type="button" class="p-rule-save" hidden>${t("Enregistrer")}</button>
+        </div>
+        <p>${t("Paie en avance ou en retard ? Change la date de ce mois seulement :")}</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>${t("Mois")}</th><th>${t("Commence le")}</th><th>${t("Finit le")}</th><th></th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>
+        <p class="muted hint">${t("Changer une date redécoupe aussi le réalisé des budgets, mois passés compris. Aucune opération n'est modifiée.")}</p>
+        <div class="form-actions"><button type="button" class="cancel p-close">${t("Fermer")}</button></div>
+      </div>`;
+  }
+
+  // Bouton `.periods-btn` et panneau `.periods-box` du volet affiché.
+  _wirePeriods() {
+    const box = this._bodyEl.querySelector(".periods-box");
+    const toggle = this._bodyEl.querySelector(".periods-btn");
+    if (!box || !toggle) return;
+    const paint = () => {
+      box.innerHTML = this._periodsPanelHtml();
+      toggle.classList.toggle("active", !!this._periodsOpen);
+    };
+    paint();
+    toggle.addEventListener("click", () => { this._periodsOpen = !this._periodsOpen; paint(); });
+    // L'enregistrement redessine toutes les cartes (PERIOD_CHANGES), panneau compris.
+    const send = async (btn, service, data) => {
+      btn.disabled = true;
+      try {
+        await this._call(service, { ...data, profile_id: this._rule().profile_id }, false);
+      } catch (err) {
+        btn.disabled = false;
+        alert(errMsg(err));
+      }
+    };
+    box.addEventListener("input", (ev) => {
+      const rule = this._rule();
+      const row = ev.target.closest("tr[data-month]");
+      if (row) {
+        const value = row.querySelector(".p-start").value;
+        row.querySelector(".p-save").hidden = !value || value === periodStart(rule, row.dataset.month);
+        return;
+      }
+      const day = Number(box.querySelector(".p-day").value);
+      const prev = box.querySelector(".p-prev");
+      prev.hidden = day === 1;
+      box.querySelector(".p-rule-save").hidden = !(Number.isInteger(day) && day >= 1 && day <= 31)
+        || (day === rule.start_day && (prev.value === "1") === rule.previous_month);
+    });
+    box.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button");
+      if (!btn) return;
+      const row = btn.closest("tr[data-month]");
+      if (btn.classList.contains("p-close")) {
+        this._periodsOpen = false;
+        paint();
+      } else if (btn.classList.contains("p-rule-save")) {
+        send(btn, "update_period_settings", { start_day: Number(box.querySelector(".p-day").value), previous_month: box.querySelector(".p-prev").value === "1" });
+      } else if (btn.classList.contains("p-reset")) {
+        send(btn, "set_period_start", { month: row.dataset.month, start: null });
+      } else if (btn.classList.contains("p-save")) {
+        const start = row.querySelector(".p-start").value;
+        // date donnée par la règle générale : retirer la date propre plutôt que de la figer
+        const back = start === ruleStart(this._rule(), row.dataset.month) && this._rule().starts.has(row.dataset.month);
+        send(btn, "set_period_start", { month: row.dataset.month, start: back ? null : start });
+      }
+    });
+  }
+
+  // Sous le formulaire d'une opération (la paie, par exemple) : faire commencer le mois à sa date.
+  _appendPeriodStart(box, tx) {
+    const rule = this._rule(tx.account_id);
+    if (rule.profile_id == null) return; // règles illisibles (service indisponible)
+    const started = [1, 0].map((n) => addMonths(tx.date.slice(0, 7), n)).find((m) => periodStart(rule, m) === tx.date);
+    const month = started || nearestPeriod(rule, tx.date);
+    const vars = { month: monthLabel(month, "long"), date: frDate(tx.date) };
+    const line = document.createElement("div");
+    line.className = "tx-period";
+    line.innerHTML = started
+      ? `<span class="muted">📅 ${esc(t("Cette opération ouvre {month}.", vars))}</span>`
+      : `<button type="button" class="secondary">📅 ${esc(t("Faire commencer {month} à cette date", vars))}</button>`;
+    box.appendChild(line);
+    const btn = line.querySelector("button");
+    if (btn) btn.addEventListener("click", async () => {
+      if (!confirm(t("Faire commencer {month} le {date} ? Le mois d'avant finira la veille. Budgets et totaux suivent ; aucune opération n'est modifiée.", vars))) return;
+      btn.disabled = true;
+      try {
+        await this._call("set_period_start", { month, start: tx.date, profile_id: rule.profile_id }, false);
+      } catch (err) {
+        btn.disabled = false;
+        alert(errMsg(err));
+      }
+    });
   }
 
   // --- Tableau de bord ---------------------------------------------------------------------------
@@ -1513,9 +1754,8 @@ class MyBankCard extends HTMLElement {
   // pour les rubriques racines et leur premier niveau qui ont un montant prévu ou réalisé ce mois-ci
   // (un réalisé sans prévu est marqué « hors budget »), plus une barre par type.
   async _renderDashboardBudgets() {
-    const month = isoDate(new Date()).slice(0, 7);
-    const budgets = (await this._items("list_budgets"))
-      .filter((b) => !b.archived && b.start_month.slice(0, 7) <= month && b.end_month.slice(0, 7) >= month);
+    const month = this._currentMonth();
+    const budgets = (await this._items("list_budgets")).filter((b) => !b.archived && budgetCovers(b, month));
     if (!budgets.length) return;
     await this._ensureLookups();
     const reports = await Promise.all(budgets.map((b) => this._call("get_budget_report", { budget_id: b.id }, true)));
@@ -1523,7 +1763,7 @@ class MyBankCard extends HTMLElement {
       const r = reports[k];
       const i = r.months.indexOf(month);
       if (i < 0) return "";
-      const ctx = { account: b.account_id, ...this._monthBounds(month, month) };
+      const ctx = { account: b.account_id, ...this._monthBounds(month, month, b.account_id) };
       const currency = this._currency(b.account_id);
       const groups = this._byKind(r.rows.filter((x) => x.depth <= 1 && (Number(x.planned[i]) || Number(x.actual[i]))))
         .filter((g) => g.rows.length)
@@ -1542,7 +1782,7 @@ class MyBankCard extends HTMLElement {
         })
         .join("");
       const account = this._lookups.account.get(b.account_id);
-      return `<div class="month-sep">${t("Budget « {name} »", { name: esc(b.name) })} — ${esc(account ? account.name : "")} — ${esc(monthLabel(month, "long"))}</div>
+      return `<div class="month-sep">${t("Budget « {name} »", { name: esc(b.name) })} — ${esc(account ? account.name : "")} — ${esc(periodLabel(this._rule(b.account_id), month, "long"))}</div>
         <div class="table-wrap"><table class="dash-budget"><tbody>${groups || `<tr><td class="muted">${t("Rien de prévu ce mois-ci.")}</td></tr>`}</tbody></table></div>`;
     });
     this._bodyEl.insertAdjacentHTML("beforeend", blocks.join(""));
@@ -1550,13 +1790,14 @@ class MyBankCard extends HTMLElement {
 
   // --- Opérations --------------------------------------------------------------------------------
 
-  _rangeStart(range) {
-    const now = new Date();
-    if (range === "year") return `${now.getFullYear()}-01-01`;
-    if (range === "3months") return isoDate(new Date(now.getFullYear(), now.getMonth() - 2, 1));
-    if (range === "6months") return isoDate(new Date(now.getFullYear(), now.getMonth() - 5, 1));
-    if (range === "12months") return isoDate(new Date(now.getFullYear(), now.getMonth() - 11, 1));
-    return isoDate(new Date(now.getFullYear(), now.getMonth(), 1));
+  // Bornes d'une plage (clés de RANGES, TREND_PERIODS et SPENDING_PERIODS), en mois du profil ; `end` = fin du dernier mois.
+  _rangeBounds(range, accountId) {
+    const rule = this._rule(accountId);
+    const current = this._currentMonth(accountId);
+    const last = range === "previous" ? addMonths(current, -1) : current;
+    const back = { "3months": 2, "6months": 5, "12months": 11 }[range] || 0;
+    const first = range === "year" ? `${current.slice(0, 4)}-01` : addMonths(last, -back);
+    return { start: periodStart(rule, first), end: periodEnd(rule, last) };
   }
 
   _categoryLabel(tx) {
@@ -1676,8 +1917,9 @@ class MyBankCard extends HTMLElement {
       if (this._txStart) query.start = this._txStart;
       if (this._txEnd) query.end = this._txEnd;
     } else if (this._txRange !== "all") {
-      query.start = this._rangeStart(this._txRange);
-      if (this._txRange === "month_strict") query.end = monthEndIso();
+      const bounds = this._rangeBounds(this._txRange, all ? null : this._txAccountId);
+      query.start = bounds.start;
+      if (this._txRange === "month_strict" || this._txRange === "previous") query.end = bounds.end;
     }
     const load = all
       ? Promise.all(this._lookups.accounts.map((a) => this._items("list_account_transactions", { ...query, account_id: a.id })))
@@ -1688,17 +1930,22 @@ class MyBankCard extends HTMLElement {
     this._txAll = items;
     this._txItems = new Map(this._txAll.map((x) => [x.id, x]));
 
+    // Mois hors calendrier : ses dates à côté des plages d'un seul mois.
+    const rangeDates = (key) => (key === "month_strict" || key === "previous"
+      ? periodDates(this._rule(), addMonths(this._currentMonth(), key === "previous" ? -1 : 0)) : "");
     this._bodyEl.innerHTML = `
       <div class="tx-toolbar">
         ${this._returnTo ? `<button class="secondary tx-back">← ${t("Retour")}</button>` : ""}
         <select class="tx-account">${all ? `<option value="all" selected>${t("Tous")}</option>` : ""}${accounts.map((a) => `<option value="${a.id}" ${!all && a.id === this._txAccountId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select>
         ${multi ? `<label class="check-inline tx-all-label"><input type="checkbox" class="tx-all-accounts" ${all ? "checked" : ""}> ${t("Rechercher dans tous les comptes")}</label>` : ""}
-        <select class="tx-range">${RANGES.map((r) => `<option value="${r.key}" ${r.key === this._txRange ? "selected" : ""}>${esc(r.label)}</option>`).join("")}</select>
+        <select class="tx-range">${RANGES.map((r) => `<option value="${r.key}" ${r.key === this._txRange ? "selected" : ""}>${esc(r.label + rangeDates(r.key))}</option>`).join("")}</select>
+        <button class="secondary periods-btn" title="${esc(t("Faire commencer les mois un autre jour que le 1er (jour de paie)"))}">${t("Début des mois")}</button>
         <button class="secondary tx-filter-btn"></button>
         <button class="secondary tx-recon-btn ${this._txRecon ? "active" : ""}" ${all ? `disabled title="${esc(t("Le rapprochement se fait compte par compte : choisir un compte"))}"` : ""}>${t("Rapprochement")}</button>
         <button class="secondary tx-import-btn" ${all ? `disabled title="${esc(t("L'import se fait compte par compte : choisir un compte"))}"` : `title="${esc(t("Importer un relevé de la banque (CSV, OFX, CAMT.053, MT940, QIF)"))}"`}>${t("Importer")}</button>
         <button class="add">+ ${t("Ajouter")}</button>
       </div>
+      <div class="periods-box"></div>
       <div class="tx-filters" ${this._txFiltersOpen ? "" : "hidden"}>${this._txFiltersHtml(query)}</div>
       <div class="tx-recon" ${this._txRecon ? "" : "hidden"}>
         <span class="panel-title">${t("Rapprochement")}</span>
@@ -1715,6 +1962,7 @@ class MyBankCard extends HTMLElement {
     this._refreshSummary().catch(() => {}); // soldes éventuellement modifiés ailleurs depuis le dernier chargement
     this._paintTxList();
 
+    this._wirePeriods();
     const formContainer = this._bodyEl.querySelector(".form-container");
     const list = this._bodyEl.querySelector(".tx-list");
     // Import en cours sur ce compte (rendu de nouveau après un import ou une annulation) : panneau rouvert tel quel.
@@ -1945,6 +2193,7 @@ class MyBankCard extends HTMLElement {
         row.after(box);
         row.classList.add("editing");
         this._showTransactionForm(box, tx, closeForms);
+        this._appendPeriodStart(box, tx);
       } else if (btn.classList.contains("del")) {
         this._deleteTransaction(row, btn, tx);
       } else if (btn.classList.contains("tx-point")) {
@@ -2129,16 +2378,17 @@ class MyBankCard extends HTMLElement {
       ? new Set(this._lookups.categories.filter((c) => c.id === cat.id || (f.sub && c.path.startsWith(cat.path + " > "))).map((c) => c.id))
       : null;
     const part = (tx) => (catIds ? tx.splits.filter((x) => catIds.has(x.category_id)).reduce((a, x) => a + Number(x.amount), 0) : Number(tx.amount));
+    const rule = this._rule(this._txAllAccounts ? null : this._txAccountId);
     let lastMonth = null;
     let rank = 0; // alternance repartie de zéro à chaque mois : la 1re ligne sous un séparateur est toujours claire
     const rowsHtml = items
       .map((tx) => {
-        const month = tx.date.slice(0, 7);
+        const month = periodMonth(rule, tx.date);
         let sep = "";
         if (month !== lastMonth) {
           lastMonth = month;
           rank = 0;
-          sep = `<div class="month-sep">${esc(monthLabel(month, "long"))}</div>`;
+          sep = `<div class="month-sep">${esc(periodLabel(rule, month, "long"))}</div>`;
         }
         return sep + this._txRowHtml(tx, rank++ % 2 === 1, catIds ? part(tx) : null);
       })
@@ -2263,10 +2513,9 @@ class MyBankCard extends HTMLElement {
   async _balanceAdjustments(accountId, keys) {
     const out = { accountId, afterCents: null, remainingCents: null };
     if (!keys.has("month_end") && !keys.has("with_budget")) return out;
-    const now = new Date();
-    const month = isoDate(now).slice(0, 7);
+    const month = this._currentMonth(accountId);
     const [later, budgets] = await Promise.all([
-      this._items("list_account_transactions", { account_id: accountId, start: isoDate(new Date(now.getFullYear(), now.getMonth() + 1, 1)) }),
+      this._items("list_account_transactions", { account_id: accountId, start: periodStart(this._rule(accountId), addMonths(month, 1)) }),
       keys.has("with_budget") ? this._items("list_budgets").catch(() => []) : [],
     ]);
     out.afterCents = later.reduce((acc, tx) => acc + Math.round(Number(tx.amount) * 100), 0);
@@ -2274,7 +2523,7 @@ class MyBankCard extends HTMLElement {
     // dépassement ne compte pas (ses opérations sont déjà dans le solde). Le reste se calcule par enveloppe : la
     // rubrique la plus haute qui a un montant prévu en propre, sous-rubriques comprises, au minimum zéro (un
     // dépassement ailleurs ne libère rien ici).
-    const budget = budgets.find((b) => b.account_id === accountId && !b.archived && b.start_month.slice(0, 7) <= month && b.end_month.slice(0, 7) >= month);
+    const budget = budgets.find((b) => b.account_id === accountId && !b.archived && budgetCovers(b, month));
     if (budget) {
       const r = await this._call("get_budget_report", { budget_id: budget.id }, true).catch(() => null);
       const i = r ? r.months.indexOf(month) : -1;
@@ -4218,8 +4467,7 @@ class MyBankCard extends HTMLElement {
     const budgets = await this._items("list_budgets");
     const accountName = (id) => (this._lookups.account.get(id) || {}).name || t("compte {id}", { id });
     if (!budgets.some((b) => b.id === this._budgetId)) {
-      const month = isoDate(new Date()).slice(0, 7) + "-01";
-      const current = budgets.find((b) => !b.archived && b.start_month <= month && b.end_month >= month);
+      const current = budgets.find((b) => !b.archived && budgetCovers(b, this._currentMonth(b.account_id)));
       this._budgetId = (current || budgets.find((b) => !b.archived) || budgets[0] || {}).id;
     }
     this._budgetView = this._budgetView || "report";
@@ -4229,8 +4477,10 @@ class MyBankCard extends HTMLElement {
       <div class="tx-toolbar b-bar">
         ${budgets.length ? `<label class="check-inline b-pick">${t("Budget")} <select class="b-select">${budgets.map((b) => `<option value="${b.id}" ${b.id === this._budgetId ? "selected" : ""}>${esc(b.name)} — ${esc(accountName(b.account_id))}${b.archived ? ` ${t("(archivé)")}` : ""}</option>`).join("")}</select></label>` : ""}
         ${budget ? `<button class="secondary b-edit">${t("Modifier")}</button><button class="secondary b-copy">${t("Copier")}</button><button class="secondary b-del">${t("Supprimer")}</button>` : ""}
+        <button class="secondary periods-btn" title="${esc(t("Faire commencer les mois un autre jour que le 1er (jour de paie)"))}">${t("Début des mois")}</button>
         <button class="b-add">+ ${t("Nouveau budget")}</button>
       </div>
+      <div class="periods-box"></div>
       <div class="form-container b-form"></div>
       ${budget ? `<div class="b-viewbar" role="tablist">
         <button type="button" class="b-view-btn ${view === "report" ? "active" : ""}" data-view="report">${t("Suivi")}</button>
@@ -4238,11 +4488,12 @@ class MyBankCard extends HTMLElement {
       </div>` : ""}
       <div class="b-content">${budget ? `<div class="loading">${t("Chargement…")}</div>` : `<div class="empty">${t("Aucun budget. Un budget suit un compte : montants prévus par rubrique et par mois, puis réalisé et écarts.")}</div>`}</div>
     `;
+    this._wirePeriods();
     const formContainer = this._bodyEl.querySelector(".form-container");
     const on = (sel, evt, fn) => { const el = this._bodyEl.querySelector(sel); if (el) el.addEventListener(evt, fn); };
     // Création ou copie : seul le formulaire reste affiché (le suivi d'un autre budget en dessous prêtait à confusion).
     const isolate = (hide) => {
-      for (const sel of [".b-bar", ".b-viewbar", ".b-content"]) {
+      for (const sel of [".b-bar", ".periods-box", ".b-viewbar", ".b-content"]) {
         const el = this._bodyEl.querySelector(sel);
         if (el) el.hidden = hide;
       }
@@ -4404,8 +4655,8 @@ class MyBankCard extends HTMLElement {
 
   // Période du suivi : toute la période, jusqu'à la fin du mois précédent, un mois, ou une plage de mois.
   // Le rapport de l'API donne chaque montant mois par mois : les périodes se calculent ici.
-  _budgetPeriodIndexes(months) {
-    const current = isoDate(new Date()).slice(0, 7);
+  _budgetPeriodIndexes(months, accountId) {
+    const current = this._currentMonth(accountId);
     const p = this._budgetMonth;
     if (p === "all") return months.map((_, i) => i);
     if (p === "todate") return months.map((m, i) => (m < current ? i : -1)).filter((i) => i >= 0);
@@ -4440,12 +4691,12 @@ class MyBankCard extends HTMLElement {
     const r = await this._call("get_budget_report", { budget_id: budget.id }, true);
     const months = r.months;
     if (!["all", "todate", "range"].includes(this._budgetMonth) && !months.includes(this._budgetMonth)) {
-      const current = isoDate(new Date()).slice(0, 7);
+      const current = this._currentMonth(budget.account_id);
       this._budgetMonth = months.includes(current) ? current : "all";
     }
-    const idx = this._budgetPeriodIndexes(months);
+    const idx = this._budgetPeriodIndexes(months, budget.account_id);
     // ⓘ : opérations du compte du budget sur la période affichée
-    const ctx = { account: budget.account_id, ...(idx.length ? this._monthBounds(months[idx[0]], months[idx[idx.length - 1]]) : {}) };
+    const ctx = { account: budget.account_id, ...(idx.length ? this._monthBounds(months[idx[0]], months[idx[idx.length - 1]], budget.account_id) : {}) };
     const pick = (arr) => idx.reduce((acc, i) => acc + Number(arr[i]), 0).toFixed(2);
     const hasValues = new Set(r.rows.filter((x) => Number(x.planned_total) || Number(x.actual_total)).map((x) => x.category_id));
     const showAll = !!this._budgetShowAll;
@@ -4476,7 +4727,7 @@ class MyBankCard extends HTMLElement {
       .join("");
     const net = r.totals.net;
     const uncategorized = pick(r.uncategorized);
-    const monthOpts = (selected) => months.map((m) => `<option value="${m}" ${m === selected ? "selected" : ""}>${esc(monthLabel(m, "long"))}</option>`).join("");
+    const monthOpts = (selected) => months.map((m) => `<option value="${m}" ${m === selected ? "selected" : ""}>${esc(periodLabel(this._rule(budget.account_id), m, "long"))}</option>`).join("");
     const period = this._budgetMonth;
     content.innerHTML = `
       <div class="tx-toolbar">
@@ -4527,6 +4778,7 @@ class MyBankCard extends HTMLElement {
       this._items("list_schedules", { account_id: budget.account_id, active: true }).catch(() => []),
     ]);
     const months = data.months;
+    const rule = this._rule(budget.account_id);
     // Planifications actives du compte du budget, par rubrique : bouton « Auto » sur ces rubriques.
     const schedulesOf = new Map();
     for (const sc of schedules) {
@@ -4571,7 +4823,7 @@ class MyBankCard extends HTMLElement {
       <div class="tx-toolbar"><button type="button" class="secondary b-fold">${t("Tout replier")}</button><button type="button" class="secondary b-unfold">${t("Tout déplier")}</button></div>
       <div class="muted hint">${t("Montants positifs, dans le sens de la rubrique (300 = 300 € de dépense prévus). ⇉ recopie le dernier montant saisi de la ligne sur les mois suivants. Une rubrique repliée (▸) affiche ses montants sous-rubriques comprises. Les lignes en majuscules totalisent chaque type ; « Total … » totalise une rubrique mère et ses sous-rubriques.")}</div>
       <div class="table-wrap"><table class="budget-grid">
-        <thead><tr><th class="sticky">${t("Rubrique")}</th>${months.map((m) => `<th>${esc(monthLabel(m, "short"))}</th>`).join("")}<th>${t("Total")}</th></tr></thead>
+        <thead><tr><th class="sticky">${t("Rubrique")}</th>${months.map((m) => `<th title="${esc(periodLabel(rule, m, "long"))}">${esc(monthLabel(m, "short"))}</th>`).join("")}<th>${t("Total")}</th></tr></thead>
         <tbody>${body}</tbody>
         <tfoot>
           <tr class="net-total"><td class="sticky">${account && account.kind === "savings" ? t("Solde prévu (recettes − dépenses + épargne)") : t("Solde prévu (recettes − dépenses − épargne)")}</td>${valueCells("v")}</tr>
@@ -4667,12 +4919,12 @@ class MyBankCard extends HTMLElement {
             for (let rank = 1; rank <= 5000; rank++) {
               const known = byRank.get(rank);
               const date = known ? known.date : occurrenceDate(sc.start_date, sc.unit, sc.every, rank);
-              if (date.slice(0, 7) > lastMonth) break;
+              if (periodMonth(rule, date) > lastMonth) break;
               items.push(known || { rank, date, amount: sc.amount, status: "pending" });
             }
           }
           for (const o of items) {
-            const m = o.date.slice(0, 7);
+            const m = periodMonth(rule, o.date);
             if (o.status === "skipped" || !sums.has(m)) continue;
             sums.set(m, sums.get(m) + sign * Number(o.amount));
           }
@@ -5018,13 +5270,19 @@ class MyBankCard extends HTMLElement {
   _helpTopics() {
     return [
       { key: "start", label: t("Pour commencer"), html: this._helpStartHtml() },
-      { key: "recon", label: t("Pointage & rapprochement"), html: this._helpReconHtml() },
       { key: "concepts", label: t("Concepts"), html: this._helpConceptsHtml() },
+      { key: "ops", label: t("Opérations"), html: this._helpOpsHtml() },
+      { key: "import", label: t("Importer un relevé"), html: this._helpImportHtml() },
+      { key: "recon", label: t("Pointage & rapprochement"), html: this._helpReconHtml() },
+      { key: "accounts", label: t("Comptes & soldes"), html: this._helpAccountsHtml() },
       { key: "catclass", label: t("Rubriques vs Classes"), html: this._helpCatClassHtml() },
       { key: "schedules", label: t("Échéancier"), html: this._helpSchedulesHtml() },
       { key: "budgets", label: t("Budgets"), html: this._helpBudgetsHtml() },
+      { key: "periods", label: t("Début des mois"), html: this._helpPeriodsHtml() },
       { key: "shares", label: t("Partages"), html: this._helpSharesHtml() },
       { key: "profiles", label: t("Profils"), html: this._helpProfilesHtml() },
+      { key: "cards", label: t("Petites cartes"), html: this._helpCardsHtml() },
+      { key: "access", label: t("Accès & capteurs"), html: this._helpAccessHtml() },
     ];
   }
 
@@ -5057,6 +5315,7 @@ class MyBankCard extends HTMLElement {
         <li>${t("Saisis tes opérations (onglet Opérations) : choisis le compte, puis « + Ajouter ». Pense à sélectionner la rubrique correspondant à l'opération.")}</li>
       </ol>
       <p>${t("Une rubrique mal choisie ne bloque rien : elle se change à tout moment, même après coup.")}</p>
+      <p>${t("Pour aller plus vite, tu peux aussi importer le relevé de ta banque (voir « Importer un relevé »).")}</p>
     `;
   }
 
@@ -5078,10 +5337,12 @@ class MyBankCard extends HTMLElement {
       <h3>${t("Le module d'aide au rapprochement")}</h3>
       <p>${t("Un écart entre ton solde et celui de la banque ? Le bouton « Rapprochement » (onglet Opérations) t'aide à le retrouver :")}</p>
       <ol>
-        <li>${t("Il filtre la liste sur les opérations pas encore rapprochées.")}</li>
+        <li>${t("Il montre toutes les opérations pas encore rapprochées, quelle que soit leur date.")}</li>
         <li>${t("Tu saisis le solde affiché sur le site de ta banque.")}</li>
         <li>${t("L'écart avec ton solde pointé (banque) s'affiche aussitôt.")}</li>
         <li>${t("S'il correspond exactement au montant d'une opération visible, elle est surlignée : doublon ou oubli probable.")}</li>
+        <li>${t("Une ligne en rouge a sans doute été saisie dans le mauvais sens : une recette à la place d'une dépense, ou l'inverse.")}</li>
+        <li>${t("L'écart reste inexpliqué (frais, intérêts…) ? « Ajuster le solde » crée une opération de ce montant.")}</li>
       </ol>
       <p>${t("Pointe ou rapproche les opérations une à une : l'écart se recalcule automatiquement à chaque fois.")}</p>
       <h3>${t("Cas pratique")}</h3>
@@ -5179,6 +5440,8 @@ class MyBankCard extends HTMLElement {
       <ul>
         <li>${t("Mode périodique : même montant, à intervalle régulier (ex. un abonnement mensuel).")}</li>
         <li>${t("Mode échéancier : un nombre fixe d'échéances comptées, comme un crédit (fin automatique à la dernière mensualité). Le montant peut varier d'une échéance à l'autre.")}</li>
+        <li>${t("« Saisie automatique » inscrit les opérations à l'avance, un nombre de jours avant le 1er du mois que tu choisis.")}</li>
+        <li>${t("La liste se regroupe par rubrique et se filtre par compte, rubrique, tiers ou texte.")}</li>
       </ul>
       <p>${t("Les échéances à venir s'affichent sur le tableau de bord, et peuvent s'inscrire automatiquement ou être saisies à la main le jour venu. Une planification qui arrive à sa fin te prévient par une alerte.")}</p>
     `;
@@ -5190,8 +5453,11 @@ class MyBankCard extends HTMLElement {
       <p>${t("Compare ce que tu comptes dépenser ou recevoir par rubrique (le prévu) à ce qui s'est vraiment passé (le réalisé).")}</p>
       <ul>
         <li>${t("Se règle mois par mois, rubrique par rubrique.")}</li>
-        <li>${t("Recopie automatique du montant d'un mois sur le suivant si rien ne change.")}</li>
+        <li>${t("⇉ recopie un montant sur les mois suivants ; « Auto » remplit la ligne d'après ton échéancier.")}</li>
         <li>${t("Barres de progression et tableau de bord pour repérer les dérives en un coup d'œil.")}</li>
+        <li>${t("Suis un mois, une plage de mois ou tout le budget ; le « i » d'une rubrique montre ses opérations.")}</li>
+        <li>${t("« Copier » reprend un budget pour l'année suivante.")}</li>
+        <li>${t("Tes mois ne commencent pas le 1er ? Voir « Début des mois ».")}</li>
       </ul>
     `;
   }
@@ -5219,6 +5485,90 @@ class MyBankCard extends HTMLElement {
         <li>${t("Un virement ne relie que deux comptes du même profil. Modes de règlement et partages sont communs à tous les profils.")}</li>
         <li>${t("Petites cartes : réglées sur un compte ou un profil, elles le gardent ; sinon elles suivent le profil affiché ici.")}</li>
         <li>${t("Supprimer un profil et toutes ses données : même écran Configurer, « Supprimer un profil », avec deux confirmations.")}</li>
+      </ul>
+    `;
+  }
+
+  _helpOpsHtml() {
+    return `
+      <h3>${t("Opérations")}</h3>
+      <p>${t("Tout ce qui se passe sur un compte, avec le solde après chaque ligne.")}</p>
+      <ul>
+        <li>${t("Choisis la période en haut : mois en cours, mois précédent, année, toutes les dates ou une plage de ton choix.")}</li>
+        <li>${t("« Critères » filtre par tiers, rubrique, montant, texte… « Enregistrer par défaut » garde tes critères pour la prochaine fois.")}</li>
+        <li>${t("« Rechercher dans tous les comptes » retrouve une opération sans savoir où elle est.")}</li>
+        <li>${t("Coche plusieurs lignes (Maj+clic pour une plage), puis « Modifier la sélection… » : rubrique, classe, tiers ou état changent d'un coup.")}</li>
+        <li>${t("Justificatif : ajoute un lien ou un fichier en modifiant l'opération, il s'ouvre ensuite avec 📎.")}</li>
+        <li>${t("⬇ télécharge la liste affichée, pour un tableur.")}</li>
+      </ul>
+    `;
+  }
+
+  _helpImportHtml() {
+    return `
+      <h3>${t("Importer un relevé")}</h3>
+      <p>${t("Plutôt que tout saisir à la main : télécharge le relevé sur le site de ta banque (CSV, OFX, CAMT.053, MT940 ou QIF), puis « Importer » dans l'onglet Opérations.")}</p>
+      <ol>
+        <li>${t("Un aperçu s'affiche d'abord : rien n'est enregistré tant que tu n'as pas validé.")}</li>
+        <li>${t("Une opération déjà saisie à la main est reconnue et pointée, pas créée en double.")}</li>
+        <li>${t("Tiers et rubrique sont proposés d'après tes imports précédents. Corrige si besoin : la carte s'en souviendra.")}</li>
+      </ol>
+      <p>${t("Réimporter un relevé ne crée pas de doublon, et un import s'annule depuis le même panneau. L'aperçu liste aussi les opérations absentes du relevé, pratique pour trouver un écart.")}</p>
+    `;
+  }
+
+  _helpAccountsHtml() {
+    return `
+      <h3>${t("Comptes & soldes")}</h3>
+      <p>${t("Un compte a plusieurs soldes, selon ce que tu veux savoir :")}</p>
+      <ul>
+        <li><strong>${t("Solde prévisionnel")}</strong> — ${t("tout ce que tu as saisi, opérations à venir comprises.")}</li>
+        <li><strong>${t("Solde prévisionnel fin de mois")}</strong> — ${t("ce qu'il restera au dernier jour du mois.")}</li>
+        <li><strong>${t("Solde (budget inclus)")}</strong> — ${t("pareil, en retirant ce qu'il reste à dépenser de ton budget et en ajoutant ce qu'il reste à recevoir.")}</li>
+        <li><strong>${t("Solde banque (pointé)")}</strong> — ${t("ce que doit afficher le site de ta banque.")}</li>
+        <li><strong>${t("Rapproché")}</strong> — ${t("ce que confirment tes relevés.")}</li>
+      </ul>
+      <p>${t("Les soldes affichés, leur ordre et celui mis en grand se choisissent en modifiant la carte dans le tableau de bord.")}</p>
+      <p>${t("Dans l'onglet Comptes : ▲ / ▼ range les comptes, et le compte par défaut est présélectionné partout.")}</p>
+    `;
+  }
+
+  _helpPeriodsHtml() {
+    return `
+      <h3>${t("Début des mois")}</h3>
+      <p>${t("Ta paie n'arrive pas le 1er ? Tes mois peuvent commencer le jour où elle tombe.")}</p>
+      <ul>
+        <li>${t("Toujours le même jour : bouton « Début des mois » (onglets Opérations et Budgets), puis choisis le jour. Avec le 25 du mois précédent, janvier va du 25 décembre au 24 janvier.")}</li>
+        <li>${t("Un mois différent des autres : change sa date dans le même panneau, ou modifie l'opération de ta paie et clique sur « Faire commencer … à cette date ».")}</li>
+        <li>${t("Retour en arrière : ↺ annule la date d'un mois, et le jour 1 remet les mois du calendrier.")}</li>
+      </ul>
+      <p>${t("Budgets, soldes de fin de mois, listes et graphiques suivent aussitôt. Tes opérations ne changent pas, et l'échéancier garde ses dates. Le réglage vaut pour le profil affiché.")}</p>
+    `;
+  }
+
+  _helpCardsHtml() {
+    return `
+      <h3>${t("Petites cartes")}</h3>
+      <p>${t("En plus de cette carte, d'autres plus petites se posent où tu veux : modifie ton tableau de bord, « Ajouter une carte », puis cherche « My Bank ».")}</p>
+      <ul>
+        <li><strong>${t("Saisie rapide")}</strong> — ${t("ajouter une opération en quelques secondes, depuis le téléphone.")}</li>
+        <li><strong>${t("Soldes d'un compte")}</strong> — ${t("les soldes de ton choix, avec les alertes d'opérations à payer.")}</li>
+        <li><strong>${t("Budget et respect du budget")}</strong> — ${t("où tu en es ce mois-ci ou le mois précédent, et la tendance mois par mois.")}</li>
+        <li><strong>${t("Dépenses par rubrique")}</strong> — ${t("où part l'argent, en barres ou en camembert : mois en cours, mois précédent ou plus long.")}</li>
+        <li><strong>${t("Évolution du solde et échéances à venir")}</strong> — ${t("le passé en courbe, les semaines ou mois qui viennent en barres.")}</li>
+      </ul>
+      <p>${t("Chacune se règle dans son éditeur : compte, période, champs affichés…")}</p>
+    `;
+  }
+
+  _helpAccessHtml() {
+    return `
+      <h3>${t("Accès & capteurs")}</h3>
+      <p>${t("Dans Paramètres → Appareils et services → My Bank → Configurer (réservé aux administrateurs) :")}</p>
+      <ul>
+        <li>${t("Choisis qui voit tes comptes : aucun accès, lecture seule, ou lecture et écriture, utilisateur par utilisateur.")}</li>
+        <li>${t("Publie le solde d'un compte comme capteur si tu en as besoin dans une automatisation. Attention : un capteur est visible par tous les utilisateurs de Home Assistant.")}</li>
+        <li>${t("Règle combien de jours avant une date limite de paiement tu veux être prévenu.")}</li>
       </ul>
     `;
   }
@@ -5713,11 +6063,15 @@ const ENTRY_FIELDS = [
   ["notes", "Notes"],
   ["attachment", "Justificatif"],
 ].map(([key, label]) => ({ key, get label() { return t(label); } }));
-const BUDGET_PERIODS = translated({ month: "Mois en cours", cumul: "Du début du budget au mois en cours", all: "Toute la période" });
+const BUDGET_PERIODS = translated({ month: "Mois en cours", previous: "Mois précédent", cumul: "Du début du budget au mois en cours", all: "Toute la période" });
 const SIMPLE_REFRESH_MS = 5 * 60 * 1000;
 
 // Cartes graphiques : période passée (solde, dépenses par rubrique) et horizon à venir (échéances).
 const TREND_PERIODS = translated({ month: "Mois en cours", "3months": "3 derniers mois", "6months": "6 derniers mois", "12months": "12 derniers mois", year: "Année en cours" });
+// Dépenses par rubrique : les mêmes, plus le mois précédent (une courbe de solde, elle, va toujours jusqu'à aujourd'hui).
+const SPENDING_PERIODS = translated({ month: "Mois en cours", previous: "Mois précédent", "3months": "3 derniers mois", "6months": "6 derniers mois", "12months": "12 derniers mois", year: "Année en cours" });
+const SPENDING_DISPLAYS = translated({ bars: "Barres", pie: "Camembert" });
+const PIE_OTHER_PERCENT = 3; // camembert : part (en %) sous laquelle une rubrique rejoint « Autres », sauf réglage de la carte
 const UPCOMING_HORIZONS = translated({ "2weeks": "2 prochaines semaines", "4weeks": "4 prochaines semaines", "8weeks": "8 prochaines semaines", "3months": "3 prochains mois", "6months": "6 prochains mois", "12months": "12 prochains mois" });
 const HORIZON_DAYS = { "2weeks": 14, "4weeks": 28, "8weeks": 56, "3months": 92, "6months": 183, "12months": 366 };
 const HORIZON_BUCKET = { "2weeks": "week", "4weeks": "week", "8weeks": "week", "3months": "month", "6months": "month", "12months": "month" };
@@ -5847,6 +6201,23 @@ const SIMPLE_STYLE = `
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15); white-space: nowrap; }
   .chart-tip .tt-title { font-weight: 600; }
   .chart-tip .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .pie-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; }
+  ha-card:has(.pie-wrap.active) { overflow: visible; } /* une longue liste « Autres » peut dépasser de la carte */
+  .pie-wrap svg { flex: 0 1 220px; width: 220px; max-width: 100%; overflow: visible; }
+  .pie-slice { stroke: var(--card-background-color, #fff); stroke-width: 2; stroke-linejoin: round; cursor: pointer; outline: none; transition: opacity 0.15s; }
+  .pie-wrap.active .pie-slice:not(.on) { opacity: 0.45; }
+  .pie-legend { flex: 1 1 190px; min-width: 0; font-size: 13px; }
+  .pie-legend > div { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; }
+  .pie-legend > .pie-item { cursor: pointer; }
+  .pie-legend > .pie-item.on { background: var(--secondary-background-color, rgba(127, 127, 127, 0.15)); }
+  .pie-legend .dot { flex: none; width: 10px; height: 10px; border-radius: 2px; }
+  .pie-legend .pie-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .pie-legend .pie-pct { color: var(--secondary-text-color); white-space: nowrap; }
+  .pie-legend .pie-total { border-top: 1px solid var(--divider-color); border-radius: 0; margin-top: 4px; font-weight: 600; }
+  .pie-wrap .chart-tip { box-sizing: border-box; max-width: min(100%, 340px); white-space: normal; z-index: 2; }
+  .pie-tip-row { display: flex; justify-content: space-between; gap: 14px; }
+  .pie-tip-row span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .pie-tip-row span:last-child { white-space: nowrap; font-weight: 600; }
   .chart-note { font-size: 11px; color: var(--secondary-text-color); margin-top: 4px; }
 `;
 
@@ -5866,10 +6237,12 @@ class MyBankSimpleCard extends MyBankCard {
     PROFILES_STALE.addEventListener("stale", this._onProfilesStale);
     if (!this._onLookupsStale) this._onLookupsStale = () => (this._lookupsStale = true);
     CHANGES.addEventListener("changed", this._onLookupsStale);
+    this._watchPeriods(true);
     refreshProfilesOnReturn(this);
   }
 
   disconnectedCallback() {
+    this._watchPeriods(false);
     if (this._onProfile) PROFILE_CHANGES.removeEventListener("changed", this._onProfile);
     if (this._onProfilesStale) PROFILES_STALE.removeEventListener("stale", this._onProfilesStale);
     if (this._onLookupsStale) CHANGES.removeEventListener("changed", this._onLookupsStale);
@@ -5934,6 +6307,7 @@ class MyBankSimpleCard extends MyBankCard {
     }
     try {
       await this._syncProfiles();
+      this._periodRules = await myBankPeriods(this._hass);
       if (this._profileMix) {
         this._bodyEl.innerHTML = `<div class="empty">${t("Les comptes choisis appartiennent à plusieurs profils : modifier la carte pour choisir un seul profil.")}</div>`;
         return;
@@ -5948,6 +6322,11 @@ class MyBankSimpleCard extends MyBankCard {
 // Saisie rapide d'opérations : compte par défaut et champs affichés réglables. Après l'enregistrement, un message
 // confirme l'opération et un formulaire vierge (date du jour) est prêt pour la suivante.
 class MyBankEntryCard extends MyBankSimpleCard {
+  constructor() {
+    super();
+    this._noPeriods = true; // rien n'y dépend des mois : ne pas vider la saisie quand un début de mois change
+  }
+
   static getStubConfig() {
     return {};
   }
@@ -6095,18 +6474,19 @@ class MyBankBudgetCard extends MyBankSimpleCard {
 
   async _renderCard() {
     await this._ensureLookups();
-    const month = isoDate(new Date()).slice(0, 7);
+    const period = BUDGET_PERIODS[this._config.period] ? this._config.period : "month";
+    const monthOf = (b) => addMonths(this._currentMonth(b.account_id), period === "previous" ? -1 : 0);
     const budgets = await this._items("list_budgets");
     const wanted = Number(this._config.budget_id);
     const budget = budgets.find((b) => b.id === wanted)
-      || (this._config.budget_id ? null : budgets.find((b) => !b.archived && b.start_month.slice(0, 7) <= month && b.end_month.slice(0, 7) >= month));
+      || (this._config.budget_id ? null : budgets.find((b) => !b.archived && budgetCovers(b, monthOf(b))));
     if (!budget) {
-      this._bodyEl.innerHTML = `<div class="empty">${this._config.budget_id ? t("Budget introuvable.") : t("Aucun budget ne couvre le mois en cours.")}</div>`;
+      this._bodyEl.innerHTML = `<div class="empty">${this._config.budget_id ? t("Budget introuvable.") : period === "previous" ? t("Aucun budget ne couvre le mois précédent.") : t("Aucun budget ne couvre le mois en cours.")}</div>`;
       return;
     }
+    const month = monthOf(budget);
     const currency = this._currency(budget.account_id);
     const r = await this._call("get_budget_report", { budget_id: budget.id }, true);
-    const period = BUDGET_PERIODS[this._config.period] ? this._config.period : "month";
     const current = r.months.indexOf(month);
     let idx;
     if (period === "all") idx = r.months.map((_, i) => i);
@@ -6135,11 +6515,11 @@ class MyBankBudgetCard extends MyBankSimpleCard {
           }).join("");
       })
       .join("");
-    const when = period === "month" ? monthLabel(month, "long") : BUDGET_PERIODS[period].toLowerCase();
+    const when = period === "month" || period === "previous" ? periodLabel(this._rule(budget.account_id), month, "long") : BUDGET_PERIODS[period].toLowerCase();
     const heading = this._config.title ? "" : `<div class="bal-name">${t("Budget « {name} »", { name: esc(budget.name) })} — ${esc(when)}</div>`;
     const tools = toggles ? `<div class="bc-tools"><button type="button" class="secondary b-unfold" title="${esc(t("Tout déplier"))}">+</button><button type="button" class="secondary b-fold" title="${esc(t("Tout replier"))}">−</button></div>` : "";
     if (!groups) {
-      this._bodyEl.innerHTML = `${heading}<div class="empty">${idx.length ? t("Rien de prévu sur la période.") : t("Le mois en cours est hors du budget.")}</div>`;
+      this._bodyEl.innerHTML = `${heading}<div class="empty">${idx.length ? t("Rien de prévu sur la période.") : period === "previous" ? t("Le mois précédent est hors du budget.") : t("Le mois en cours est hors du budget.")}</div>`;
       return;
     }
     this._bodyEl.innerHTML = `<div class="bc-head">${heading}${tools}</div><div class="bc-wrap"><div class="table-wrap"><table class="dash-budget budget-card"><tbody>${groups}</tbody></table></div></div>`;
@@ -6221,7 +6601,7 @@ class MyBankBalanceHistoryCard extends MyBankSimpleCard {
     }
     const currency = chosen[0].currency;
     const period = TREND_PERIODS[this._config.period] ? this._config.period : "12months";
-    const start = this._rangeStart(period);
+    const { start } = this._rangeBounds(period, ids[0]);
     const today = isoDate(new Date());
     const series = await Promise.all(chosen.map(async (a) => {
       const items = await this._items("list_account_transactions", { account_id: a.id, start, order: "asc" });
@@ -6410,7 +6790,7 @@ class MyBankUpcomingChargeCard extends MyBankSimpleCard {
       if (tx.transfer_account_id != null && ids.includes(tx.transfer_account_id) && Number(tx.amount) > 0) continue; // l'autre jambe est comptée
       entries.push({ type: "ops", date: tx.date, amount: Number(tx.amount) });
     }
-    const buckets = this._buildBuckets(HORIZON_BUCKET[horizon], days, entries);
+    const buckets = this._buildBuckets(HORIZON_BUCKET[horizon], days, entries, this._rule(ids[0]));
     const heading = this._config.title ? "" : `<div class="bal-name">${t("Opérations et échéances à venir")} — ${esc(UPCOMING_HORIZONS[horizon])}</div>`;
     this._bodyEl.innerHTML = `${heading}<div class="chart-wrap"></div>`;
     this._paintBarChart(this._bodyEl.querySelector(".chart-wrap"), buckets, currency);
@@ -6430,7 +6810,7 @@ class MyBankUpcomingChargeCard extends MyBankSimpleCard {
     }
   }
 
-  _buildBuckets(unit, days, entries) {
+  _buildBuckets(unit, days, entries, rule = CALENDAR_RULE) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const buckets = [];
@@ -6443,9 +6823,8 @@ class MyBankUpcomingChargeCard extends MyBankSimpleCard {
       }
     } else {
       for (let i = 0; i < Math.ceil(days / 30.4); i++) {
-        const d = new Date(today.getFullYear(), today.getMonth() + i, 1);
-        const ym = isoDate(d).slice(0, 7);
-        buckets.push({ label: monthLabel(ym, "short"), month: ym, from: `${ym}-01`, to: isoDate(new Date(d.getFullYear(), d.getMonth() + 1, 0)), ...empty() });
+        const ym = addMonths(periodMonth(rule, isoDate(today)), i);
+        buckets.push({ label: monthLabel(ym, "short"), title: periodLabel(rule, ym, "long"), from: periodStart(rule, ym), to: periodEnd(rule, ym), ...empty() });
       }
     }
     // Échéances en retard (avant aujourd'hui) : hors des barres, comme avant.
@@ -6526,7 +6905,7 @@ class MyBankUpcomingChargeCard extends MyBankSimpleCard {
       const b = buckets[i];
       cross.setAttribute("x", pad.l + i * slot);
       cross.setAttribute("visibility", "visible");
-      const title = b.month ? monthLabel(b.month, "long") : `${frDate(b.from)} – ${frDate(b.to)}`;
+      const title = b.title || `${frDate(b.from)} – ${frDate(b.to)}`;
       tip.innerHTML = `<div class="tt-title">${esc(title)}</div>
         <div>${swatch("ops")}${t("Opérations saisies")} : ${part(b.ops)}</div>
         <div>${swatch("occ")}${t("Échéances pas encore saisies")} : ${part(b.occ)}</div>
@@ -6557,7 +6936,45 @@ class MyBankUpcomingChargeCard extends MyBankSimpleCard {
   }
 }
 
-// Dépenses par rubrique (barres proportionnelles, le montant maximum = 100 %) : reprend l'arbre des rubriques
+// Sections du camembert, de la plus grande à la plus petite : les rubriques sous `percent` % du total rejoignent
+// « Autres », toujours en dernier (une seule petite rubrique reste elle-même : il n'y a rien à regrouper).
+// Couleur : liée à la rubrique (sa place dans la liste), pas à son rang, pour la retrouver d'un mois à l'autre ; si
+// deux rubriques visent la même, la plus petite prend la suivante. Au-delà de huit sections, teintes atténuées.
+function pieSlices(categories, sums, percent, colors, dark) {
+  const items = categories.map((c, index) => ({ id: c.id, name: c.name, path: c.path || c.name, index, amount: sums.get(c.id) || 0 }))
+    .filter((i) => i.amount > 0).sort((a, b) => b.amount - a.amount);
+  const total = items.reduce((n, i) => n + i.amount, 0);
+  const small = items.filter((i) => (i.amount / total) * 100 < percent);
+  const slices = small.length > 1 ? items.filter((i) => !small.includes(i)) : items;
+  const names = new Map();
+  slices.forEach((i) => names.set(i.name, (names.get(i.name) || 0) + 1));
+  const palette = [...colors, ...colors.map((c) => mixColor(c, dark ? "#000000" : "#ffffff", 0.4))];
+  const used = new Set();
+  slices.forEach((i, rank) => {
+    const from = rank < colors.length ? 0 : colors.length;
+    let slot = i.index % colors.length;
+    for (let n = 0; n < colors.length && used.has(from + slot); n++) slot = (slot + 1) % colors.length;
+    used.add(from + slot);
+    i.color = palette[from + slot];
+    i.label = names.get(i.name) > 1 ? i.path : i.name;
+  });
+  if (small.length > 1) {
+    slices.push({ label: t("Autres"), path: t("Autres"), color: dark ? "#7d7d7d" : "#9a9a9a", amount: small.reduce((n, i) => n + i.amount, 0), items: small });
+  }
+  slices.forEach((i) => (i.share = i.amount / total));
+  return { slices, total };
+}
+
+function mixColor(hex, other, part) {
+  const channel = (c, i) => parseInt(c.slice(1 + i * 2, 3 + i * 2), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(channel(hex, i) * (1 - part) + channel(other, i) * part).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function fmtShare(share) {
+  return share.toLocaleString(LOCALE, { style: "percent", maximumFractionDigits: share < 0.1 ? 1 : 0 });
+}
+
+// Dépenses par rubrique, en barres (proportionnelles, le montant maximum = 100 %) ou en camembert : reprend l'arbre des rubriques
 // de dépenses ; une rubrique mère sans opération qui lui soit directement rattachée n'affiche pas de montant
 // (seules ses sous-rubriques comptent), mais reste listée si l'une d'elles a un montant.
 class MyBankCategorySpendingCard extends MyBankSimpleCard {
@@ -6596,10 +7013,12 @@ class MyBankCategorySpendingCard extends MyBankSimpleCard {
       return;
     }
     const currency = chosen[0].currency;
-    const period = TREND_PERIODS[this._config.period] ? this._config.period : "month";
-    const start = this._rangeStart(period);
+    const period = SPENDING_PERIODS[this._config.period] ? this._config.period : "month";
+    const { start, end } = this._rangeBounds(period, ids[0]);
+    const single = period === "month" || period === "previous"; // un seul mois : nommé, avec ses dates s'il est hors calendrier
+    const when = single ? periodLabel(this._rule(ids[0]), addMonths(this._currentMonth(ids[0]), period === "previous" ? -1 : 0), "long") : SPENDING_PERIODS[period];
     const all = ids.length === accounts.length;
-    const sums = await this._categorySums(all ? [null] : ids, start);
+    const sums = await this._categorySums(all ? [null] : ids, start, end);
     const categories = this._lookups.categories.filter((c) => c.kind === "expense");
     const byId = this._lookups.category;
     const hasChildren = new Set(categories.map((c) => c.parent_id).filter((id) => id != null));
@@ -6610,9 +7029,14 @@ class MyBankCategorySpendingCard extends MyBankSimpleCard {
         while (cur) { keep.add(cur.id); cur = cur.parent_id != null ? byId.get(cur.parent_id) : null; }
       }
     });
+    const heading = this._config.title ? "" : `<div class="bal-name">${t("Dépenses par rubrique")} — ${esc(when)}</div>`;
+    if (this._config.display === "pie" && keep.size) {
+      this._bodyEl.innerHTML = `${heading}<div class="chart-wrap pie-wrap"></div>`;
+      this._drawPie(this._bodyEl.querySelector(".pie-wrap"), categories, sums, currency);
+      return;
+    }
     const rows = categories.filter((c) => keep.has(c.id));
     const max = Math.max(1, ...rows.map((c) => sums.get(c.id) || 0));
-    const heading = this._config.title ? "" : `<div class="bal-name">${t("Dépenses par rubrique")} — ${esc(TREND_PERIODS[period])}</div>`;
     const lines = rows.map((c) => {
       const amount = sums.get(c.id) || 0;
       const pct = Math.round((amount / max) * 100);
@@ -6624,14 +7048,93 @@ class MyBankCategorySpendingCard extends MyBankSimpleCard {
     this._bodyEl.innerHTML = `${heading}${lines || `<div class="empty">${t("Aucune dépense sur cette période.")}</div>`}`;
   }
 
+  // Camembert : survol, toucher ou focus clavier d'une section (ou de sa ligne de légende) → son montant ; pour
+  // « Autres », la liste des rubriques regroupées avec le montant de chacune.
+  _drawPie(host, categories, sums, currency) {
+    const raw = this._config.other_percent;
+    const percent = raw != null && raw !== "" && Number(raw) >= 0 ? Number(raw) : PIE_OTHER_PERCENT;
+    const dark = !!(this._hass.themes && this._hass.themes.darkMode);
+    const { slices, total } = pieSlices(categories, sums, percent, seriesColors(this._hass), dark);
+    const C = 110, RADIUS = 106;
+    const at = (f, r) => [C + r * Math.sin(2 * Math.PI * f), C - r * Math.cos(2 * Math.PI * f)];
+    const svg = svgEl("svg", { viewBox: `0 0 ${2 * C} ${2 * C}`, role: "group", "aria-label": t("Dépenses par rubrique") });
+    const legend = document.createElement("div");
+    legend.className = "pie-legend";
+    const tip = document.createElement("div");
+    tip.className = "chart-tip";
+    tip.hidden = true;
+    const marks = [];
+    const hide = () => {
+      tip.hidden = true;
+      host.classList.remove("active");
+      marks.flat().forEach((el) => el.classList.remove("on"));
+    };
+    const show = (i, x, y) => {
+      const s = slices[i];
+      hide();
+      host.classList.add("active");
+      marks[i].forEach((el) => el.classList.add("on"));
+      tip.innerHTML = `<div class="tt-title">${esc(s.path)}</div><div><strong>${fmtMoney(s.amount, currency)}</strong> (${fmtShare(s.share)})</div>${
+        (s.items || []).map((o) => `<div class="pie-tip-row"><span>${esc(o.path)}</span><span>${fmtMoney(o.amount, currency)}</span></div>`).join("")}`;
+      tip.hidden = false;
+      // À côté du pointeur, sans sortir de la carte en largeur ni de la fenêtre en hauteur.
+      const box = host.getBoundingClientRect(), size = tip.getBoundingClientRect();
+      const left = x + 14 + size.width > box.right ? x - 14 - size.width : x + 14;
+      const top = Math.max(8, Math.min(y + 14, window.innerHeight - size.height - 8));
+      tip.style.left = `${Math.max(0, Math.min(left - box.left, box.width - size.width))}px`;
+      tip.style.top = `${top - box.top}px`;
+    };
+    let start = 0;
+    slices.forEach((s, i) => {
+      const end = start + s.share, middle = (start + end) / 2;
+      const [x0, y0] = at(start, RADIUS), [x1, y1] = at(end, RADIUS);
+      const slice = slices.length === 1
+        ? svgEl("circle", { cx: C, cy: C, r: RADIUS })
+        : svgEl("path", { d: `M${C},${C}L${x0},${y0}A${RADIUS},${RADIUS} 0 ${s.share > 0.5 ? 1 : 0} 1 ${x1},${y1}Z` });
+      start = end;
+      slice.setAttribute("class", "pie-slice");
+      slice.setAttribute("fill", s.color);
+      slice.setAttribute("tabindex", "0");
+      slice.setAttribute("role", "img");
+      slice.setAttribute("aria-label", [`${s.path} : ${fmtMoney(s.amount, currency)} (${fmtShare(s.share)})`,
+        ...(s.items || []).map((o) => `${o.path} : ${fmtMoney(o.amount, currency)}`)].join(", "));
+      svg.appendChild(slice);
+      const item = document.createElement("div");
+      item.className = "pie-item";
+      item.innerHTML = `<span class="dot" style="background:${s.color}"></span><span class="pie-name">${esc(s.label)}</span><span class="pie-pct">${fmtShare(s.share)}</span>`;
+      legend.appendChild(item);
+      marks.push([slice, item]);
+      for (const el of [slice, item]) {
+        el.addEventListener("pointermove", (ev) => { if (ev.pointerType !== "touch") show(i, ev.clientX, ev.clientY); });
+        el.addEventListener("pointerleave", (ev) => { if (ev.pointerType !== "touch") hide(); });
+        // Au doigt, l'infobulle reste jusqu'au toucher suivant, où qu'il soit.
+        el.addEventListener("click", (ev) => {
+          show(i, ev.clientX, ev.clientY);
+          window.addEventListener("pointerdown", hide, { once: true, capture: true });
+        });
+      }
+      slice.addEventListener("focus", () => {
+        if (!slice.matches(":focus-visible")) return; // clic ou toucher : déjà traité ci-dessus
+        const box = svg.getBoundingClientRect(), [x, y] = at(middle, RADIUS * 0.6);
+        show(i, box.left + (x / (2 * C)) * box.width, box.top + (y / (2 * C)) * box.height);
+      });
+      slice.addEventListener("blur", hide);
+    });
+    const sum = document.createElement("div");
+    sum.className = "pie-total";
+    sum.innerHTML = `<span class="pie-name">${t("Total")}</span><span>${fmtMoney(total, currency)}</span>`;
+    legend.appendChild(sum);
+    host.append(svg, legend, tip);
+  }
+
   // Somme des opérations rattachées directement à chaque rubrique (pas celles des sous-rubriques), sur la
   // période et les comptes choisis. Un appel par compte sélectionné (ou un seul, sans filtre, si tous choisis).
-  async _categorySums(accountIds, start) {
+  async _categorySums(accountIds, start, end) {
     const sums = new Map();
     for (const accountId of accountIds) {
       let offset = 0;
       for (;;) {
-        const query = { start, order: "asc", limit: 1000, offset };
+        const query = { start, end, order: "asc", limit: 1000, offset };
         if (accountId) query.account_id = accountId;
         const res = await this._call("search_transactions", query, true);
         const items = (res && res.items) || [];
@@ -6687,23 +7190,23 @@ class MyBankBudgetTrendCard extends MyBankSimpleCard {
 
   async _renderCard() {
     await this._ensureLookups();
-    const current = isoDate(new Date()).slice(0, 7);
     const budgets = await this._items("list_budgets");
-    const covers = (b, m) => b.start_month.slice(0, 7) <= m && b.end_month.slice(0, 7) >= m;
     const wanted = Number(this._config.budget_id);
     const budget = budgets.find((b) => b.id === wanted)
-      || (this._config.budget_id ? null : budgets.find((b) => !b.archived && covers(b, current)));
+      || (this._config.budget_id ? null : budgets.find((b) => !b.archived && budgetCovers(b, this._currentMonth(b.account_id))));
     if (!budget) {
       this._bodyEl.innerHTML = `<div class="empty">${this._config.budget_id ? t("Budget introuvable.") : t("Aucun budget ne couvre le mois en cours.")}</div>`;
       return;
     }
+    const current = this._currentMonth(budget.account_id);
+    this._chartRule = this._rule(budget.account_id);
     const period = BUDGET_TREND_PERIODS[this._config.period] ? this._config.period : "12months";
     const months = this._trendMonths(period, budget, current);
     // Budget suivi d'abord, puis les autres budgets du compte : non archivés, puis du plus récent au plus ancien.
     const others = budgets
       .filter((b) => b.id !== budget.id && b.account_id === budget.account_id)
       .sort((a, b) => Number(a.archived) - Number(b.archived) || b.start_month.localeCompare(a.start_month));
-    const owners = months.map((m) => [budget, ...others].find((b) => covers(b, m)) || null);
+    const owners = months.map((m) => [budget, ...others].find((b) => budgetCovers(b, m)) || null);
     const needed = [...new Set(owners.filter(Boolean))];
     const reports = new Map(await Promise.all(needed.map(async (b) => [b.id, await this._call("get_budget_report", { budget_id: b.id }, true)])));
     const wantedKinds = Array.isArray(this._config.kinds) && this._config.kinds.length ? this._config.kinds : TREND_KINDS;
@@ -6824,7 +7327,7 @@ class MyBankBudgetTrendCard extends MyBankSimpleCard {
           : `<strong>${Math.round(p.pct)} %</strong> <span class="muted">${fmtAmount(p.actual)} / ${fmtMoney(p.planned, currency)}</span>`;
         return `<div><span class="dot" style="background:${color(s)}"></span>${esc(s.name)} : ${value}</div>`;
       }).join("");
-      tip.innerHTML = `<div class="tt-title">${esc(monthLabel(months[i], "long"))}${months[i] === current ? ` (${t("en cours")})` : ""}</div>${rows}`;
+      tip.innerHTML = `<div class="tt-title">${esc(periodLabel(this._chartRule || CALENDAR_RULE, months[i], "long"))}${months[i] === current ? ` (${t("en cours")})` : ""}</div>${rows}`;
       const left = (x(i) / W) * 100;
       tip.style.left = left > 55 ? "" : `calc(${left}% + 10px)`;
       tip.style.right = left > 55 ? `calc(${100 - left}% + 10px)` : "";
@@ -6961,7 +7464,7 @@ class MyBankSimpleEditor extends HTMLElement {
       }
       if (f.type === "bool") return `<label class="row"><input type="checkbox" data-bool="${f.key}" ${c[f.key] ? "checked" : ""}>${esc(f.label)}</label>`;
       if (f.type === "balances") return `<div class="group"><div>${esc(f.label)}</div>${balancesEditorHtml(c, f.defaults)}<p>${esc(f.help || "")}</p></div>`;
-      return `<label>${esc(f.label)}<input type="${f.type || "text"}" data-key="${f.key}" data-num="${f.type === "number" ? 1 : ""}" ${f.min ? `min="${f.min}"` : ""} value="${esc(c[f.key] ?? "")}"></label>`;
+      return `<label>${esc(f.label)}<input type="${f.type || "text"}" data-key="${f.key}" data-num="${f.type === "number" ? 1 : ""}" ${f.min ? `min="${f.min}"` : ""} ${f.max ? `max="${f.max}"` : ""} ${f.step ? `step="${f.step}"` : ""} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ""} value="${esc(c[f.key] ?? "")}"></label>${f.help ? `<p>${esc(f.help)}</p>` : ""}`;
     }).join("");
     this.shadowRoot.innerHTML = `
       <style>
@@ -7177,8 +7680,19 @@ class MyBankCategorySpendingCardEditor extends MyBankSimpleEditor {
         options: this._options ? this._options.account_ids : [],
         help: t("Tous cochés par défaut. Une seule devise à la fois."),
       },
-      { key: "period", label: t("Période"), type: "select", options: Object.entries(TREND_PERIODS).map(([id, name]) => ({ id, name })) },
+      { key: "period", label: t("Période"), type: "select", options: Object.entries(SPENDING_PERIODS).map(([id, name]) => ({ id, name })) },
+      { key: "display", label: t("Affichage"), type: "select", options: Object.entries(SPENDING_DISPLAYS).map(([id, name]) => ({ id, name })) },
+      ...(this._config.display === "pie" ? [{
+        key: "other_percent", label: t("Regrouper dans « Autres » les rubriques sous (% du total)"), type: "number", min: "0", max: "100", step: "0.5", placeholder: String(PIE_OTHER_PERCENT),
+        help: t("{n} % si le champ est vide ; 0 pour ne rien regrouper. Le détail s'affiche au survol de la section « Autres ».", { n: PIE_OTHER_PERCENT }),
+      }] : []),
     ];
+  }
+
+  _emit() {
+    const before = this._config.display;
+    super._emit();
+    if (this._config.display !== before) this._render(); // le seuil n'apparaît que pour le camembert
   }
 }
 
@@ -7312,7 +7826,7 @@ const I18N = {
     "Aucune échéance dans les 30 prochains jours.": "Nothing due in the next 30 days.",
     "Autre": "Other",
     "Autre compte": "Other account",
-    "Barres proportionnelles au montant dépensé, rubrique par rubrique, sur la période choisie.": "Bars proportional to the amount spent, category by category, over the chosen period.",
+    "Dépenses de la période choisie, rubrique par rubrique, en barres ou en camembert.": "Spending over the chosen period, category by category, as bars or a pie chart.",
     "Budget": "Budget",
     "Budget introuvable.": "Budget not found.",
     "Budget « {name} »": "Budget “{name}”",
@@ -7712,7 +8226,6 @@ const I18N = {
     "En pratique : pointe au fil de l'eau, rapproche à la réception de chaque relevé.": "In practice: clear transactions as you go, reconcile when each statement arrives.",
     "Le module d'aide au rapprochement": "The reconciliation helper",
     "Un écart entre ton solde et celui de la banque ? Le bouton « Rapprochement » (onglet Opérations) t'aide à le retrouver :": "A gap between your balance and the bank's? The “Reconciliation” button (Operations tab) helps you track it down:",
-    "Il filtre la liste sur les opérations pas encore rapprochées.": "It filters the list to transactions not yet reconciled.",
     "Tu saisis le solde affiché sur le site de ta banque.": "You enter the balance shown on your bank's website.",
     "L'écart avec ton solde pointé (banque) s'affiche aussitôt.": "The gap with your cleared (bank) balance shows right away.",
     "S'il correspond exactement au montant d'une opération visible, elle est surlignée : doublon ou oubli probable.": "If it exactly matches the amount of a visible transaction, that row is highlighted: a likely duplicate or a missing entry.",
@@ -7735,7 +8248,6 @@ const I18N = {
     "Les échéances à venir s'affichent sur le tableau de bord, et peuvent s'inscrire automatiquement ou être saisies à la main le jour venu. Une planification qui arrive à sa fin te prévient par une alerte.": "Upcoming occurrences show on the dashboard, and can be entered automatically or by hand when due. A schedule nearing its end warns you with an alert.",
     "Compare ce que tu comptes dépenser ou recevoir par rubrique (le prévu) à ce qui s'est vraiment passé (le réalisé).": "Compares what you plan to spend or receive per category (planned) against what actually happened (actual).",
     "Se règle mois par mois, rubrique par rubrique.": "Set month by month, category by category.",
-    "Recopie automatique du montant d'un mois sur le suivant si rien ne change.": "Automatically carries an amount over to the next month if nothing changes.",
     "Barres de progression et tableau de bord pour repérer les dérives en un coup d'œil.": "Progress bars and the dashboard to spot overruns at a glance.",
     "Pour suivre des dépenses communes, indépendamment des comptes bancaires : colocation, voyage entre amis, dépenses de couple…": "For tracking shared expenses, independent of bank accounts: flatmates, a trip with friends, a couple's expenses…",
     "Chaque participant enregistre ce qu'il a payé.": "Each participant logs what they paid.",
@@ -7865,6 +8377,84 @@ const I18N = {
     "Opération dans My Bank": "Transaction in My Bank",
     "Libellé saisi": "Description entered",
     "Ventilée": "Split",
+    "Mois précédent": "Previous month",
+    "Commence le": "Starts on",
+    "Finit le": "Ends on",
+    "Mois": "Month",
+    "Début des mois": "Month start",
+    "Revenir à la règle générale pour ce mois": "Go back to the general rule for this month",
+    "Fais commencer tes mois le jour de ta paie plutôt que le 1er. Budgets, soldes de fin de mois, listes et graphiques suivent.": "Start your months on payday instead of the 1st. Budgets, end-of-month balances, lists and charts follow.",
+    "Chaque mois commence le": "Each month starts on day",
+    "du mois précédent": "of the previous month",
+    "du mois même": "of the month itself",
+    "Paie en avance ou en retard ? Change la date de ce mois seulement :": "Paid early or late? Change the date of that month only:",
+    "Changer une date redécoupe aussi le réalisé des budgets, mois passés compris. Aucune opération n'est modifiée.": "Changing a date also re-splits the actual amounts of budgets, past months included. No transaction is changed.",
+    "Cette opération ouvre {month}.": "This transaction opens {month}.",
+    "Faire commencer {month} à cette date": "Start {month} on this date",
+    "Faire commencer {month} le {date} ? Le mois d'avant finira la veille. Budgets et totaux suivent ; aucune opération n'est modifiée.": "Start {month} on {date}? The month before will end the previous day. Budgets and totals follow; no transaction is changed.",
+    "Faire commencer les mois un autre jour que le 1er (jour de paie)": "Start months on a day other than the 1st (payday)",
+    "Aucun budget ne couvre le mois précédent.": "No budget covers the previous month.",
+    "Le mois précédent est hors du budget.": "The previous month is outside the budget.",
+    "Tout ce qui se passe sur un compte, avec le solde après chaque ligne.": "Everything that happens on an account, with the balance after each line.",
+    "Choisis la période en haut : mois en cours, mois précédent, année, toutes les dates ou une plage de ton choix.": "Pick the period at the top: current month, previous month, year, all dates or a range of your choice.",
+    "« Critères » filtre par tiers, rubrique, montant, texte… « Enregistrer par défaut » garde tes critères pour la prochaine fois.": "“Filters” narrows the list by payee, category, amount, text… “Save as default” keeps your filters for next time.",
+    "« Rechercher dans tous les comptes » retrouve une opération sans savoir où elle est.": "“Search all accounts” finds a transaction when you don't know where it is.",
+    "Coche plusieurs lignes (Maj+clic pour une plage), puis « Modifier la sélection… » : rubrique, classe, tiers ou état changent d'un coup.": "Tick several lines (Shift+click for a range), then “Edit selection…”: category, class, payee or status change in one go.",
+    "Justificatif : ajoute un lien ou un fichier en modifiant l'opération, il s'ouvre ensuite avec 📎.": "Attachment: add a link or a file when editing the transaction, then open it with 📎.",
+    "⬇ télécharge la liste affichée, pour un tableur.": "⬇ downloads the displayed list, for a spreadsheet.",
+    "Importer un relevé": "Importing a statement",
+    "Plutôt que tout saisir à la main : télécharge le relevé sur le site de ta banque (CSV, OFX, CAMT.053, MT940 ou QIF), puis « Importer » dans l'onglet Opérations.": "Instead of typing everything in: download the statement from your bank's website (CSV, OFX, CAMT.053, MT940 or QIF), then use “Import” in the Transactions tab.",
+    "Un aperçu s'affiche d'abord : rien n'est enregistré tant que tu n'as pas validé.": "A preview comes first: nothing is saved until you confirm.",
+    "Une opération déjà saisie à la main est reconnue et pointée, pas créée en double.": "A transaction you already entered by hand is recognised and cleared, not duplicated.",
+    "Tiers et rubrique sont proposés d'après tes imports précédents. Corrige si besoin : la carte s'en souviendra.": "Payee and category are suggested from your previous imports. Correct them if needed: the card will remember.",
+    "Réimporter un relevé ne crée pas de doublon, et un import s'annule depuis le même panneau. L'aperçu liste aussi les opérations absentes du relevé, pratique pour trouver un écart.": "Importing a statement again creates no duplicates, and an import can be undone from the same panel. The preview also lists transactions missing from the statement, handy for tracking down a gap.",
+    "Comptes & soldes": "Accounts & balances",
+    "Un compte a plusieurs soldes, selon ce que tu veux savoir :": "An account has several balances, depending on what you want to know:",
+    "tout ce que tu as saisi, opérations à venir comprises.": "everything you entered, upcoming transactions included.",
+    "ce qu'il restera au dernier jour du mois.": "what will be left on the last day of the month.",
+    "pareil, en retirant ce qu'il reste à dépenser de ton budget et en ajoutant ce qu'il reste à recevoir.": "the same, minus what is left to spend in your budget and plus what is left to receive.",
+    "ce que doit afficher le site de ta banque.": "what your bank's website should show.",
+    "ce que confirment tes relevés.": "what your statements confirm.",
+    "Les soldes affichés, leur ordre et celui mis en grand se choisissent en modifiant la carte dans le tableau de bord.": "Which balances are shown, their order and which one stands out are chosen by editing the card in the dashboard.",
+    "Dans l'onglet Comptes : ▲ / ▼ range les comptes, et le compte par défaut est présélectionné partout.": "In the Accounts tab: ▲ / ▼ reorders the accounts, and the default account is preselected everywhere.",
+    "Ta paie n'arrive pas le 1er ? Tes mois peuvent commencer le jour où elle tombe.": "Not paid on the 1st? Your months can start on the day you get paid.",
+    "Toujours le même jour : bouton « Début des mois » (onglets Opérations et Budgets), puis choisis le jour. Avec le 25 du mois précédent, janvier va du 25 décembre au 24 janvier.": "Always the same day: “Month start” button (Transactions and Budgets tabs), then pick the day. With the 25th of the previous month, January runs from 25 December to 24 January.",
+    "Un mois différent des autres : change sa date dans le même panneau, ou modifie l'opération de ta paie et clique sur « Faire commencer … à cette date ».": "One month unlike the others: change its date in the same panel, or edit your salary transaction and click “Start … on this date”.",
+    "Retour en arrière : ↺ annule la date d'un mois, et le jour 1 remet les mois du calendrier.": "Going back: ↺ clears the date of a month, and day 1 restores calendar months.",
+    "Budgets, soldes de fin de mois, listes et graphiques suivent aussitôt. Tes opérations ne changent pas, et l'échéancier garde ses dates. Le réglage vaut pour le profil affiché.": "Budgets, end-of-month balances, lists and charts follow at once. Your transactions don't change, and the schedule keeps its dates. The setting applies to the displayed profile.",
+    "Saisie rapide": "Quick entry",
+    "ajouter une opération en quelques secondes, depuis le téléphone.": "add a transaction in seconds, from your phone.",
+    "Soldes d'un compte": "Account balances",
+    "les soldes de ton choix, avec les alertes d'opérations à payer.": "the balances of your choice, with alerts for transactions to pay.",
+    "Budget et respect du budget": "Budget and budget adherence",
+    "où tu en es ce mois-ci ou le mois précédent, et la tendance mois par mois.": "where you stand this month or the previous one, and the month-by-month trend.",
+    "où part l'argent, en barres ou en camembert : mois en cours, mois précédent ou plus long.": "where the money goes, as bars or a pie chart: current month, previous month or longer.",
+    "Évolution du solde et échéances à venir": "Balance history and upcoming transactions",
+    "le passé en courbe, les semaines ou mois qui viennent en barres.": "the past as a line, the coming weeks or months as bars.",
+    "Petites cartes": "Small cards",
+    "En plus de cette carte, d'autres plus petites se posent où tu veux : modifie ton tableau de bord, « Ajouter une carte », puis cherche « My Bank ».": "Besides this card, smaller ones can go wherever you like: edit your dashboard, “Add card”, then search for “My Bank”.",
+    "Chacune se règle dans son éditeur : compte, période, champs affichés…": "Each one is set up in its editor: account, period, displayed fields…",
+    "Accès & capteurs": "Access & sensors",
+    "Dans Paramètres → Appareils et services → My Bank → Configurer (réservé aux administrateurs) :": "In Settings → Devices & services → My Bank → Configure (administrators only):",
+    "Choisis qui voit tes comptes : aucun accès, lecture seule, ou lecture et écriture, utilisateur par utilisateur.": "Choose who sees your accounts: no access, read only, or read and write, user by user.",
+    "Publie le solde d'un compte comme capteur si tu en as besoin dans une automatisation. Attention : un capteur est visible par tous les utilisateurs de Home Assistant.": "Publish an account's balance as a sensor if you need it in an automation. Careful: a sensor is visible to every Home Assistant user.",
+    "Règle combien de jours avant une date limite de paiement tu veux être prévenu.": "Set how many days before a payment due date you want to be warned.",
+    "Pour aller plus vite, tu peux aussi importer le relevé de ta banque (voir « Importer un relevé »).": "To go faster, you can also import your bank statement (see “Importing a statement”).",
+    "Il montre toutes les opérations pas encore rapprochées, quelle que soit leur date.": "It shows every transaction not yet reconciled, whatever its date.",
+    "Une ligne en rouge a sans doute été saisie dans le mauvais sens : une recette à la place d'une dépense, ou l'inverse.": "A line in red was probably entered the wrong way round: income instead of an expense, or the reverse.",
+    "L'écart reste inexpliqué (frais, intérêts…) ? « Ajuster le solde » crée une opération de ce montant.": "Gap still unexplained (fees, interest…)? “Adjust balance” creates a transaction for that amount.",
+    "« Saisie automatique » inscrit les opérations à l'avance, un nombre de jours avant le 1er du mois que tu choisis.": "“Automatic entry” enters transactions ahead of time, a number of days before the 1st of the month that you choose.",
+    "La liste se regroupe par rubrique et se filtre par compte, rubrique, tiers ou texte.": "The list can be grouped by category and filtered by account, category, payee or text.",
+    "⇉ recopie un montant sur les mois suivants ; « Auto » remplit la ligne d'après ton échéancier.": "⇉ copies an amount to the following months; “Auto” fills the line from your schedule.",
+    "Suis un mois, une plage de mois ou tout le budget ; le « i » d'une rubrique montre ses opérations.": "Track one month, a range of months or the whole budget; the “i” next to a category shows its transactions.",
+    "« Copier » reprend un budget pour l'année suivante.": "“Copy” carries a budget over to the next year.",
+    "Tes mois ne commencent pas le 1er ? Voir « Début des mois ».": "Your months don't start on the 1st? See “Month start”.",
+    "Affichage": "Display",
+    "Barres": "Bars",
+    "Camembert": "Pie chart",
+    "Autres": "Others",
+    "Regrouper dans « Autres » les rubriques sous (% du total)": "Group into “Others” the categories below (% of total)",
+    "{n} % si le champ est vide ; 0 pour ne rien regrouper. Le détail s'affiche au survol de la section « Autres ».": "{n}% if left empty; 0 to group nothing. Hover over the “Others” slice to see the details.",
   },
   de: {
     "Aucune opération planifiée ne correspond aux filtres.": "Keine geplante Buchung entspricht den Filtern.",
@@ -7994,7 +8584,7 @@ const I18N = {
     "Aucune échéance dans les 30 prochains jours.": "In den nächsten 30 Tagen ist nichts fällig.",
     "Autre": "Sonstiges",
     "Autre compte": "Anderes Konto",
-    "Barres proportionnelles au montant dépensé, rubrique par rubrique, sur la période choisie.": "Balken proportional zum ausgegebenen Betrag, Kategorie für Kategorie, über den gewählten Zeitraum.",
+    "Dépenses de la période choisie, rubrique par rubrique, en barres ou en camembert.": "Ausgaben im gewählten Zeitraum, Kategorie für Kategorie, als Balken oder Kreisdiagramm.",
     "Budget": "Budget",
     "Budget introuvable.": "Budget nicht gefunden.",
     "Budget « {name} »": "Budget „{name}“",
@@ -8394,7 +8984,6 @@ const I18N = {
     "En pratique : pointe au fil de l'eau, rapproche à la réception de chaque relevé.": "In der Praxis: laufend abgleichen, bei jedem Kontoauszug abstimmen.",
     "Le module d'aide au rapprochement": "Der Abstimmungs-Helfer",
     "Un écart entre ton solde et celui de la banque ? Le bouton « Rapprochement » (onglet Opérations) t'aide à le retrouver :": "Eine Differenz zwischen deinem Saldo und dem der Bank? Die Schaltfläche „Abstimmung“ (Reiter Buchungen) hilft dir, sie zu finden:",
-    "Il filtre la liste sur les opérations pas encore rapprochées.": "Sie filtert die Liste auf noch nicht abgestimmte Buchungen.",
     "Tu saisis le solde affiché sur le site de ta banque.": "Du gibst den auf der Bank-Website angezeigten Saldo ein.",
     "L'écart avec ton solde pointé (banque) s'affiche aussitôt.": "Die Differenz zu deinem abgeglichenen (Bank-)Saldo wird sofort angezeigt.",
     "S'il correspond exactement au montant d'une opération visible, elle est surlignée : doublon ou oubli probable.": "Entspricht sie genau dem Betrag einer sichtbaren Buchung, wird diese Zeile hervorgehoben: wahrscheinlich doppelt erfasst oder vergessen.",
@@ -8417,7 +9006,6 @@ const I18N = {
     "Les échéances à venir s'affichent sur le tableau de bord, et peuvent s'inscrire automatiquement ou être saisies à la main le jour venu. Une planification qui arrive à sa fin te prévient par une alerte.": "Anstehende Ausführungen erscheinen auf dem Dashboard und werden automatisch oder am Fälligkeitstag manuell gebucht. Ein Plan, der zu Ende geht, warnt dich mit einem Hinweis.",
     "Compare ce que tu comptes dépenser ou recevoir par rubrique (le prévu) à ce qui s'est vraiment passé (le réalisé).": "Vergleicht, was du je Kategorie ausgeben oder einnehmen willst (geplant), mit dem, was tatsächlich passiert ist (Ist).",
     "Se règle mois par mois, rubrique par rubrique.": "Wird Monat für Monat, Kategorie für Kategorie eingestellt.",
-    "Recopie automatique du montant d'un mois sur le suivant si rien ne change.": "Übernimmt den Betrag automatisch in den nächsten Monat, wenn sich nichts ändert.",
     "Barres de progression et tableau de bord pour repérer les dérives en un coup d'œil.": "Fortschrittsbalken und Dashboard, um Abweichungen auf einen Blick zu erkennen.",
     "Pour suivre des dépenses communes, indépendamment des comptes bancaires : colocation, voyage entre amis, dépenses de couple…": "Zum Verfolgen gemeinsamer Ausgaben, unabhängig von den Bankkonten: Wohngemeinschaft, Reise mit Freunden, Ausgaben als Paar…",
     "Chaque participant enregistre ce qu'il a payé.": "Jeder Teilnehmer erfasst, was er bezahlt hat.",
@@ -8547,6 +9135,84 @@ const I18N = {
     "Opération dans My Bank": "Buchung in My Bank",
     "Libellé saisi": "Erfasster Buchungstext",
     "Ventilée": "Aufgeteilt",
+    "Mois précédent": "Vorheriger Monat",
+    "Commence le": "Beginnt am",
+    "Finit le": "Endet am",
+    "Mois": "Monat",
+    "Début des mois": "Monatsbeginn",
+    "Revenir à la règle générale pour ce mois": "Für diesen Monat zur allgemeinen Regel zurückkehren",
+    "Fais commencer tes mois le jour de ta paie plutôt que le 1er. Budgets, soldes de fin de mois, listes et graphiques suivent.": "Lass deine Monate am Zahltag statt am 1. beginnen. Budgets, Salden zum Monatsende, Listen und Diagramme richten sich danach.",
+    "Chaque mois commence le": "Jeder Monat beginnt am Tag",
+    "du mois précédent": "des Vormonats",
+    "du mois même": "des Monats selbst",
+    "Paie en avance ou en retard ? Change la date de ce mois seulement :": "Gehalt früher oder später? Ändere nur das Datum dieses Monats:",
+    "Changer une date redécoupe aussi le réalisé des budgets, mois passés compris. Aucune opération n'est modifiée.": "Eine Datumsänderung teilt auch die Ist-Beträge der Budgets neu auf, vergangene Monate eingeschlossen. Keine Buchung wird geändert.",
+    "Cette opération ouvre {month}.": "Diese Buchung eröffnet {month}.",
+    "Faire commencer {month} à cette date": "{month} an diesem Datum beginnen lassen",
+    "Faire commencer {month} le {date} ? Le mois d'avant finira la veille. Budgets et totaux suivent ; aucune opération n'est modifiée.": "{month} am {date} beginnen lassen? Der Monat davor endet am Vortag. Budgets und Summen richten sich danach; keine Buchung wird geändert.",
+    "Faire commencer les mois un autre jour que le 1er (jour de paie)": "Monate an einem anderen Tag als dem 1. beginnen lassen (Zahltag)",
+    "Aucun budget ne couvre le mois précédent.": "Kein Budget deckt den vorherigen Monat ab.",
+    "Le mois précédent est hors du budget.": "Der vorherige Monat liegt außerhalb des Budgets.",
+    "Tout ce qui se passe sur un compte, avec le solde après chaque ligne.": "Alles, was auf einem Konto passiert, mit dem Saldo nach jeder Zeile.",
+    "Choisis la période en haut : mois en cours, mois précédent, année, toutes les dates ou une plage de ton choix.": "Wähle oben den Zeitraum: aktueller Monat, vorheriger Monat, Jahr, alle Daten oder ein eigener Zeitraum.",
+    "« Critères » filtre par tiers, rubrique, montant, texte… « Enregistrer par défaut » garde tes critères pour la prochaine fois.": "„Filter“ schränkt nach Empfänger, Kategorie, Betrag, Text … ein. „Als Standard speichern“ merkt sich deine Filter fürs nächste Mal.",
+    "« Rechercher dans tous les comptes » retrouve une opération sans savoir où elle est.": "„In allen Konten suchen“ findet eine Buchung, auch wenn du nicht weißt, wo sie ist.",
+    "Coche plusieurs lignes (Maj+clic pour une plage), puis « Modifier la sélection… » : rubrique, classe, tiers ou état changent d'un coup.": "Hake mehrere Zeilen an (Umschalt+Klick für einen Bereich), dann „Auswahl bearbeiten…“: Kategorie, Klasse, Empfänger oder Status ändern sich auf einmal.",
+    "Justificatif : ajoute un lien ou un fichier en modifiant l'opération, il s'ouvre ensuite avec 📎.": "Beleg: Füge beim Bearbeiten der Buchung einen Link oder eine Datei hinzu und öffne ihn dann mit 📎.",
+    "⬇ télécharge la liste affichée, pour un tableur.": "⬇ lädt die angezeigte Liste für eine Tabellenkalkulation herunter.",
+    "Importer un relevé": "Kontoauszug importieren",
+    "Plutôt que tout saisir à la main : télécharge le relevé sur le site de ta banque (CSV, OFX, CAMT.053, MT940 ou QIF), puis « Importer » dans l'onglet Opérations.": "Statt alles von Hand einzugeben: Lade den Kontoauszug von der Website deiner Bank herunter (CSV, OFX, CAMT.053, MT940 oder QIF) und wähle dann „Importieren“ im Tab Buchungen.",
+    "Un aperçu s'affiche d'abord : rien n'est enregistré tant que tu n'as pas validé.": "Zuerst erscheint eine Vorschau: Nichts wird gespeichert, bevor du bestätigst.",
+    "Une opération déjà saisie à la main est reconnue et pointée, pas créée en double.": "Eine bereits von Hand erfasste Buchung wird erkannt und abgeglichen, nicht doppelt angelegt.",
+    "Tiers et rubrique sont proposés d'après tes imports précédents. Corrige si besoin : la carte s'en souviendra.": "Empfänger und Kategorie werden anhand deiner früheren Importe vorgeschlagen. Korrigiere sie bei Bedarf: Die Karte merkt es sich.",
+    "Réimporter un relevé ne crée pas de doublon, et un import s'annule depuis le même panneau. L'aperçu liste aussi les opérations absentes du relevé, pratique pour trouver un écart.": "Ein erneuter Import erzeugt keine Duplikate, und ein Import lässt sich im selben Bereich rückgängig machen. Die Vorschau zeigt auch Buchungen, die im Kontoauszug fehlen – praktisch, um eine Differenz zu finden.",
+    "Comptes & soldes": "Konten & Salden",
+    "Un compte a plusieurs soldes, selon ce que tu veux savoir :": "Ein Konto hat mehrere Salden, je nachdem, was du wissen möchtest:",
+    "tout ce que tu as saisi, opérations à venir comprises.": "alles, was du erfasst hast, einschließlich künftiger Buchungen.",
+    "ce qu'il restera au dernier jour du mois.": "was am letzten Tag des Monats übrig bleibt.",
+    "pareil, en retirant ce qu'il reste à dépenser de ton budget et en ajoutant ce qu'il reste à recevoir.": "dasselbe, abzüglich der noch geplanten Ausgaben und zuzüglich der noch erwarteten Einnahmen deines Budgets.",
+    "ce que doit afficher le site de ta banque.": "was die Website deiner Bank anzeigen sollte.",
+    "ce que confirment tes relevés.": "was deine Kontoauszüge bestätigen.",
+    "Les soldes affichés, leur ordre et celui mis en grand se choisissent en modifiant la carte dans le tableau de bord.": "Welche Salden angezeigt werden, ihre Reihenfolge und welcher hervorgehoben wird, stellst du beim Bearbeiten der Karte im Dashboard ein.",
+    "Dans l'onglet Comptes : ▲ / ▼ range les comptes, et le compte par défaut est présélectionné partout.": "Im Tab Konten: ▲ / ▼ ordnet die Konten, und das Standardkonto ist überall vorausgewählt.",
+    "Ta paie n'arrive pas le 1er ? Tes mois peuvent commencer le jour où elle tombe.": "Dein Gehalt kommt nicht am 1.? Deine Monate können an dem Tag beginnen, an dem es eingeht.",
+    "Toujours le même jour : bouton « Début des mois » (onglets Opérations et Budgets), puis choisis le jour. Avec le 25 du mois précédent, janvier va du 25 décembre au 24 janvier.": "Immer am selben Tag: Schaltfläche „Monatsbeginn“ (Tabs Buchungen und Budgets), dann den Tag wählen. Mit dem 25. des Vormonats geht der Januar vom 25. Dezember bis zum 24. Januar.",
+    "Un mois différent des autres : change sa date dans le même panneau, ou modifie l'opération de ta paie et clique sur « Faire commencer … à cette date ».": "Ein Monat weicht ab: Ändere sein Datum im selben Bereich, oder bearbeite deine Gehaltsbuchung und klicke auf „… an diesem Datum beginnen lassen“.",
+    "Retour en arrière : ↺ annule la date d'un mois, et le jour 1 remet les mois du calendrier.": "Zurück: ↺ entfernt das Datum eines Monats, und Tag 1 stellt die Kalendermonate wieder her.",
+    "Budgets, soldes de fin de mois, listes et graphiques suivent aussitôt. Tes opérations ne changent pas, et l'échéancier garde ses dates. Le réglage vaut pour le profil affiché.": "Budgets, Salden zum Monatsende, Listen und Diagramme richten sich sofort danach. Deine Buchungen ändern sich nicht, und die Daueraufträge behalten ihre Daten. Die Einstellung gilt für das angezeigte Profil.",
+    "Saisie rapide": "Schnelleingabe",
+    "ajouter une opération en quelques secondes, depuis le téléphone.": "eine Buchung in Sekunden hinzufügen, direkt vom Handy.",
+    "Soldes d'un compte": "Salden eines Kontos",
+    "les soldes de ton choix, avec les alertes d'opérations à payer.": "die Salden deiner Wahl, mit Hinweisen auf fällige Buchungen.",
+    "Budget et respect du budget": "Budget und Budgeteinhaltung",
+    "où tu en es ce mois-ci ou le mois précédent, et la tendance mois par mois.": "wo du in diesem oder im vorherigen Monat stehst, und die Entwicklung Monat für Monat.",
+    "où part l'argent, en barres ou en camembert : mois en cours, mois précédent ou plus long.": "wohin das Geld fließt, als Balken oder Kreisdiagramm: aktueller Monat, vorheriger Monat oder länger.",
+    "Évolution du solde et échéances à venir": "Saldoverlauf und anstehende Buchungen",
+    "le passé en courbe, les semaines ou mois qui viennent en barres.": "die Vergangenheit als Linie, die kommenden Wochen oder Monate als Balken.",
+    "Petites cartes": "Kleine Karten",
+    "En plus de cette carte, d'autres plus petites se posent où tu veux : modifie ton tableau de bord, « Ajouter une carte », puis cherche « My Bank ».": "Neben dieser Karte gibt es kleinere, die du überall platzieren kannst: Bearbeite dein Dashboard, „Karte hinzufügen“, und suche nach „My Bank“.",
+    "Chacune se règle dans son éditeur : compte, période, champs affichés…": "Jede wird in ihrem Editor eingestellt: Konto, Zeitraum, angezeigte Felder …",
+    "Accès & capteurs": "Zugriff & Sensoren",
+    "Dans Paramètres → Appareils et services → My Bank → Configurer (réservé aux administrateurs) :": "Unter Einstellungen → Geräte & Dienste → My Bank → Konfigurieren (nur für Administratoren):",
+    "Choisis qui voit tes comptes : aucun accès, lecture seule, ou lecture et écriture, utilisateur par utilisateur.": "Lege für jeden Benutzer fest, wer deine Konten sieht: kein Zugriff, nur lesen oder lesen und schreiben.",
+    "Publie le solde d'un compte comme capteur si tu en as besoin dans une automatisation. Attention : un capteur est visible par tous les utilisateurs de Home Assistant.": "Veröffentliche den Saldo eines Kontos als Sensor, wenn du ihn in einer Automatisierung brauchst. Achtung: Ein Sensor ist für alle Benutzer von Home Assistant sichtbar.",
+    "Règle combien de jours avant une date limite de paiement tu veux être prévenu.": "Stelle ein, wie viele Tage vor einem Zahlungstermin du gewarnt werden möchtest.",
+    "Pour aller plus vite, tu peux aussi importer le relevé de ta banque (voir « Importer un relevé »).": "Schneller geht es, wenn du den Kontoauszug deiner Bank importierst (siehe „Kontoauszug importieren“).",
+    "Il montre toutes les opérations pas encore rapprochées, quelle que soit leur date.": "Es zeigt alle noch nicht abgestimmten Buchungen, unabhängig vom Datum.",
+    "Une ligne en rouge a sans doute été saisie dans le mauvais sens : une recette à la place d'une dépense, ou l'inverse.": "Eine rote Zeile wurde wahrscheinlich falsch herum erfasst: als Einnahme statt als Ausgabe oder umgekehrt.",
+    "L'écart reste inexpliqué (frais, intérêts…) ? « Ajuster le solde » crée une opération de ce montant.": "Die Differenz bleibt ungeklärt (Gebühren, Zinsen …)? „Saldo anpassen“ legt eine Buchung über diesen Betrag an.",
+    "« Saisie automatique » inscrit les opérations à l'avance, un nombre de jours avant le 1er du mois que tu choisis.": "„Automatische Buchung“ trägt die Buchungen im Voraus ein, eine von dir gewählte Anzahl von Tagen vor dem 1. des Monats.",
+    "La liste se regroupe par rubrique et se filtre par compte, rubrique, tiers ou texte.": "Die Liste lässt sich nach Kategorie gruppieren und nach Konto, Kategorie, Empfänger oder Text filtern.",
+    "⇉ recopie un montant sur les mois suivants ; « Auto » remplit la ligne d'après ton échéancier.": "⇉ überträgt einen Betrag auf die folgenden Monate; „Auto“ füllt die Zeile anhand deiner Daueraufträge.",
+    "Suis un mois, une plage de mois ou tout le budget ; le « i » d'une rubrique montre ses opérations.": "Verfolge einen Monat, mehrere Monate oder das ganze Budget; das „i“ einer Kategorie zeigt ihre Buchungen.",
+    "« Copier » reprend un budget pour l'année suivante.": "„Kopieren“ übernimmt ein Budget für das nächste Jahr.",
+    "Tes mois ne commencent pas le 1er ? Voir « Début des mois ».": "Deine Monate beginnen nicht am 1.? Siehe „Monatsbeginn“.",
+    "Affichage": "Darstellung",
+    "Barres": "Balken",
+    "Camembert": "Kreisdiagramm",
+    "Autres": "Übrige",
+    "Regrouper dans « Autres » les rubriques sous (% du total)": "Unter „Übrige“ zusammenfassen: Kategorien unter (% der Summe)",
+    "{n} % si le champ est vide ; 0 pour ne rien regrouper. Le détail s'affiche au survol de la section « Autres ».": "{n} %, wenn das Feld leer ist; 0, um nichts zusammenzufassen. Die Einzelheiten erscheinen beim Überfahren des Abschnitts „Übrige“.",
   },
   es: {
     "Aucune opération planifiée ne correspond aux filtres.": "Ninguna operación programada coincide con los filtros.",
@@ -8676,7 +9342,7 @@ const I18N = {
     "Aucune échéance dans les 30 prochains jours.": "No hay nada que venza en los próximos 30 días.",
     "Autre": "Otro",
     "Autre compte": "Otra cuenta",
-    "Barres proportionnelles au montant dépensé, rubrique par rubrique, sur la période choisie.": "Barras proporcionales al importe gastado, categoría por categoría, durante el periodo elegido.",
+    "Dépenses de la période choisie, rubrique par rubrique, en barres ou en camembert.": "Gastos del periodo elegido, categoría por categoría, en barras o en gráfico circular.",
     "Budget": "Presupuesto",
     "Budget introuvable.": "No se ha encontrado el presupuesto.",
     "Budget « {name} »": "Presupuesto «{name}»",
@@ -9076,7 +9742,6 @@ const I18N = {
     "En pratique : pointe au fil de l'eau, rapproche à la réception de chaque relevé.": "En la práctica: marca las operaciones sobre la marcha y concílialas al recibir cada extracto.",
     "Le module d'aide au rapprochement": "El asistente de conciliación",
     "Un écart entre ton solde et celui de la banque ? Le bouton « Rapprochement » (onglet Opérations) t'aide à le retrouver :": "¿Hay una diferencia entre tu saldo y el del banco? El botón «Conciliación» (pestaña Operaciones) te ayuda a encontrarla:",
-    "Il filtre la liste sur les opérations pas encore rapprochées.": "Filtra la lista para mostrar las operaciones aún no conciliadas.",
     "Tu saisis le solde affiché sur le site de ta banque.": "Introduce el saldo que aparece en el sitio web de tu banco.",
     "L'écart avec ton solde pointé (banque) s'affiche aussitôt.": "La diferencia con el saldo bancario de las operaciones liquidadas aparece al instante.",
     "S'il correspond exactement au montant d'une opération visible, elle est surlignée : doublon ou oubli probable.": "Si coincide exactamente con el importe de una operación visible, se resalta esa fila: probablemente hay un duplicado o falta una operación.",
@@ -9099,7 +9764,6 @@ const I18N = {
     "Les échéances à venir s'affichent sur le tableau de bord, et peuvent s'inscrire automatiquement ou être saisies à la main le jour venu. Une planification qui arrive à sa fin te prévient par une alerte.": "Los próximos vencimientos aparecen en el panel y se pueden registrar automáticamente o a mano cuando llegue el momento. Una operación programada que esté a punto de terminar te avisará con una alerta.",
     "Compare ce que tu comptes dépenser ou recevoir par rubrique (le prévu) à ce qui s'est vraiment passé (le réalisé).": "Compara lo que prevés gastar o ingresar por categoría (previsto) con lo que ha ocurrido realmente (realizado).",
     "Se règle mois par mois, rubrique par rubrique.": "Se configura mes a mes y categoría por categoría.",
-    "Recopie automatique du montant d'un mois sur le suivant si rien ne change.": "El importe se copia automáticamente al mes siguiente si no cambia nada.",
     "Barres de progression et tableau de bord pour repérer les dérives en un coup d'œil.": "Las barras de progreso y el panel permiten detectar desviaciones de un vistazo.",
     "Pour suivre des dépenses communes, indépendamment des comptes bancaires : colocation, voyage entre amis, dépenses de couple…": "Para controlar gastos compartidos, independientemente de las cuentas bancarias: compañeros de piso, viajes con amigos, gastos en pareja…",
     "Chaque participant enregistre ce qu'il a payé.": "Cada participante registra lo que ha pagado.",
@@ -9229,6 +9893,84 @@ const I18N = {
     "Opération dans My Bank": "Movimiento en My Bank",
     "Libellé saisi": "Concepto introducido",
     "Ventilée": "Desglosado",
+    "Mois précédent": "Mes anterior",
+    "Commence le": "Empieza el",
+    "Finit le": "Termina el",
+    "Mois": "Mes",
+    "Début des mois": "Inicio de mes",
+    "Revenir à la règle générale pour ce mois": "Volver a la regla general para este mes",
+    "Fais commencer tes mois le jour de ta paie plutôt que le 1er. Budgets, soldes de fin de mois, listes et graphiques suivent.": "Haz que tus meses empiecen el día de cobro en lugar del día 1. Presupuestos, saldos a fin de mes, listas y gráficos se adaptan.",
+    "Chaque mois commence le": "Cada mes empieza el día",
+    "du mois précédent": "del mes anterior",
+    "du mois même": "del propio mes",
+    "Paie en avance ou en retard ? Change la date de ce mois seulement :": "¿Cobro adelantado o atrasado? Cambia solo la fecha de ese mes:",
+    "Changer une date redécoupe aussi le réalisé des budgets, mois passés compris. Aucune opération n'est modifiée.": "Cambiar una fecha también redistribuye lo real de los presupuestos, incluidos los meses pasados. No se modifica ninguna operación.",
+    "Cette opération ouvre {month}.": "Esta operación abre {month}.",
+    "Faire commencer {month} à cette date": "Hacer que {month} empiece en esta fecha",
+    "Faire commencer {month} le {date} ? Le mois d'avant finira la veille. Budgets et totaux suivent ; aucune opération n'est modifiée.": "¿Hacer que {month} empiece el {date}? El mes anterior terminará la víspera. Presupuestos y totales se adaptan; no se modifica ninguna operación.",
+    "Faire commencer les mois un autre jour que le 1er (jour de paie)": "Hacer que los meses empiecen otro día que el 1 (día de cobro)",
+    "Aucun budget ne couvre le mois précédent.": "Ningún presupuesto cubre el mes anterior.",
+    "Le mois précédent est hors du budget.": "El mes anterior queda fuera del presupuesto.",
+    "Tout ce qui se passe sur un compte, avec le solde après chaque ligne.": "Todo lo que ocurre en una cuenta, con el saldo después de cada línea.",
+    "Choisis la période en haut : mois en cours, mois précédent, année, toutes les dates ou une plage de ton choix.": "Elige el período arriba: mes actual, mes anterior, año, todas las fechas o un intervalo a tu gusto.",
+    "« Critères » filtre par tiers, rubrique, montant, texte… « Enregistrer par défaut » garde tes critères pour la prochaine fois.": "«Filtros» filtra por beneficiario, categoría, importe, texto… «Guardar como predeterminado» conserva tus filtros para la próxima vez.",
+    "« Rechercher dans tous les comptes » retrouve une opération sans savoir où elle est.": "«Buscar en todas las cuentas» encuentra una operación aunque no sepas dónde está.",
+    "Coche plusieurs lignes (Maj+clic pour une plage), puis « Modifier la sélection… » : rubrique, classe, tiers ou état changent d'un coup.": "Marca varias líneas (Mayús+clic para un intervalo) y luego «Modificar la selección…»: categoría, clase, beneficiario o estado cambian de una vez.",
+    "Justificatif : ajoute un lien ou un fichier en modifiant l'opération, il s'ouvre ensuite avec 📎.": "Justificante: añade un enlace o un archivo al modificar la operación; después se abre con 📎.",
+    "⬇ télécharge la liste affichée, pour un tableur.": "⬇ descarga la lista mostrada, para una hoja de cálculo.",
+    "Importer un relevé": "Importar un extracto",
+    "Plutôt que tout saisir à la main : télécharge le relevé sur le site de ta banque (CSV, OFX, CAMT.053, MT940 ou QIF), puis « Importer » dans l'onglet Opérations.": "En vez de introducirlo todo a mano: descarga el extracto del sitio web de tu banco (CSV, OFX, CAMT.053, MT940 o QIF) y usa «Importar» en la pestaña Operaciones.",
+    "Un aperçu s'affiche d'abord : rien n'est enregistré tant que tu n'as pas validé.": "Primero aparece una vista previa: no se guarda nada hasta que confirmes.",
+    "Une opération déjà saisie à la main est reconnue et pointée, pas créée en double.": "Una operación ya introducida a mano se reconoce y se marca como liquidada, sin duplicarla.",
+    "Tiers et rubrique sont proposés d'après tes imports précédents. Corrige si besoin : la carte s'en souviendra.": "El beneficiario y la categoría se proponen según tus importaciones anteriores. Corrígelos si hace falta: la tarjeta lo recordará.",
+    "Réimporter un relevé ne crée pas de doublon, et un import s'annule depuis le même panneau. L'aperçu liste aussi les opérations absentes du relevé, pratique pour trouver un écart.": "Volver a importar un extracto no crea duplicados, y una importación se puede deshacer desde el mismo panel. La vista previa también muestra las operaciones ausentes del extracto, útil para encontrar una diferencia.",
+    "Comptes & soldes": "Cuentas y saldos",
+    "Un compte a plusieurs soldes, selon ce que tu veux savoir :": "Una cuenta tiene varios saldos, según lo que quieras saber:",
+    "tout ce que tu as saisi, opérations à venir comprises.": "todo lo que has introducido, incluidas las operaciones futuras.",
+    "ce qu'il restera au dernier jour du mois.": "lo que quedará el último día del mes.",
+    "pareil, en retirant ce qu'il reste à dépenser de ton budget et en ajoutant ce qu'il reste à recevoir.": "lo mismo, restando lo que queda por gastar de tu presupuesto y sumando lo que queda por recibir.",
+    "ce que doit afficher le site de ta banque.": "lo que debe mostrar el sitio web de tu banco.",
+    "ce que confirment tes relevés.": "lo que confirman tus extractos.",
+    "Les soldes affichés, leur ordre et celui mis en grand se choisissent en modifiant la carte dans le tableau de bord.": "Los saldos mostrados, su orden y el que se destaca se eligen al modificar la tarjeta en el panel.",
+    "Dans l'onglet Comptes : ▲ / ▼ range les comptes, et le compte par défaut est présélectionné partout.": "En la pestaña Cuentas: ▲ / ▼ ordena las cuentas, y la cuenta predeterminada aparece preseleccionada en todas partes.",
+    "Ta paie n'arrive pas le 1er ? Tes mois peuvent commencer le jour où elle tombe.": "¿No cobras el día 1? Tus meses pueden empezar el día en que cobras.",
+    "Toujours le même jour : bouton « Début des mois » (onglets Opérations et Budgets), puis choisis le jour. Avec le 25 du mois précédent, janvier va du 25 décembre au 24 janvier.": "Siempre el mismo día: botón «Inicio de mes» (pestañas Operaciones y Presupuestos) y elige el día. Con el 25 del mes anterior, enero va del 25 de diciembre al 24 de enero.",
+    "Un mois différent des autres : change sa date dans le même panneau, ou modifie l'opération de ta paie et clique sur « Faire commencer … à cette date ».": "Un mes distinto de los demás: cambia su fecha en el mismo panel, o modifica la operación de tu nómina y pulsa «Hacer que … empiece en esta fecha».",
+    "Retour en arrière : ↺ annule la date d'un mois, et le jour 1 remet les mois du calendrier.": "Volver atrás: ↺ quita la fecha de un mes, y el día 1 restablece los meses del calendario.",
+    "Budgets, soldes de fin de mois, listes et graphiques suivent aussitôt. Tes opérations ne changent pas, et l'échéancier garde ses dates. Le réglage vaut pour le profil affiché.": "Presupuestos, saldos a fin de mes, listas y gráficos se adaptan al momento. Tus operaciones no cambian y la planificación conserva sus fechas. El ajuste se aplica al perfil mostrado.",
+    "Saisie rapide": "Registro rápido",
+    "ajouter une opération en quelques secondes, depuis le téléphone.": "añadir una operación en segundos, desde el móvil.",
+    "Soldes d'un compte": "Saldos de una cuenta",
+    "les soldes de ton choix, avec les alertes d'opérations à payer.": "los saldos que elijas, con avisos de operaciones por pagar.",
+    "Budget et respect du budget": "Presupuesto y cumplimiento",
+    "où tu en es ce mois-ci ou le mois précédent, et la tendance mois par mois.": "cómo vas este mes o el anterior, y la tendencia mes a mes.",
+    "où part l'argent, en barres ou en camembert : mois en cours, mois précédent ou plus long.": "adónde va el dinero, en barras o en gráfico circular: mes actual, mes anterior o más.",
+    "Évolution du solde et échéances à venir": "Evolución del saldo y próximos vencimientos",
+    "le passé en courbe, les semaines ou mois qui viennent en barres.": "el pasado en una curva, las próximas semanas o meses en barras.",
+    "Petites cartes": "Tarjetas pequeñas",
+    "En plus de cette carte, d'autres plus petites se posent où tu veux : modifie ton tableau de bord, « Ajouter une carte », puis cherche « My Bank ».": "Además de esta tarjeta, hay otras más pequeñas que puedes poner donde quieras: edita tu panel, «Añadir tarjeta» y busca «My Bank».",
+    "Chacune se règle dans son éditeur : compte, période, champs affichés…": "Cada una se configura en su editor: cuenta, período, campos mostrados…",
+    "Accès & capteurs": "Acceso y sensores",
+    "Dans Paramètres → Appareils et services → My Bank → Configurer (réservé aux administrateurs) :": "En Ajustes → Dispositivos y servicios → My Bank → Configurar (solo administradores):",
+    "Choisis qui voit tes comptes : aucun accès, lecture seule, ou lecture et écriture, utilisateur par utilisateur.": "Elige quién ve tus cuentas: sin acceso, solo lectura, o lectura y escritura, usuario por usuario.",
+    "Publie le solde d'un compte comme capteur si tu en as besoin dans une automatisation. Attention : un capteur est visible par tous les utilisateurs de Home Assistant.": "Publica el saldo de una cuenta como sensor si lo necesitas en una automatización. Atención: un sensor es visible para todos los usuarios de Home Assistant.",
+    "Règle combien de jours avant une date limite de paiement tu veux être prévenu.": "Ajusta con cuántos días de antelación quieres que te avise una fecha límite de pago.",
+    "Pour aller plus vite, tu peux aussi importer le relevé de ta banque (voir « Importer un relevé »).": "Para ir más rápido, también puedes importar el extracto de tu banco (véase «Importar un extracto»).",
+    "Il montre toutes les opérations pas encore rapprochées, quelle que soit leur date.": "Muestra todas las operaciones aún no conciliadas, sea cual sea su fecha.",
+    "Une ligne en rouge a sans doute été saisie dans le mauvais sens : une recette à la place d'une dépense, ou l'inverse.": "Una línea en rojo probablemente se introdujo al revés: un ingreso en lugar de un gasto, o al contrario.",
+    "L'écart reste inexpliqué (frais, intérêts…) ? « Ajuster le solde » crée une opération de ce montant.": "¿La diferencia sigue sin explicación (comisiones, intereses…)? «Ajustar saldo» crea una operación por ese importe.",
+    "« Saisie automatique » inscrit les opérations à l'avance, un nombre de jours avant le 1er du mois que tu choisis.": "«Registro automático» anota las operaciones por adelantado, el número de días antes del día 1 del mes que elijas.",
+    "La liste se regroupe par rubrique et se filtre par compte, rubrique, tiers ou texte.": "La lista se agrupa por categoría y se filtra por cuenta, categoría, beneficiario o texto.",
+    "⇉ recopie un montant sur les mois suivants ; « Auto » remplit la ligne d'après ton échéancier.": "⇉ copia un importe a los meses siguientes; «Auto» rellena la línea según tu planificación.",
+    "Suis un mois, une plage de mois ou tout le budget ; le « i » d'une rubrique montre ses opérations.": "Sigue un mes, un intervalo de meses o todo el presupuesto; la «i» de una categoría muestra sus operaciones.",
+    "« Copier » reprend un budget pour l'année suivante.": "«Copiar» retoma un presupuesto para el año siguiente.",
+    "Tes mois ne commencent pas le 1er ? Voir « Début des mois ».": "¿Tus meses no empiezan el día 1? Véase «Inicio de mes».",
+    "Affichage": "Visualización",
+    "Barres": "Barras",
+    "Camembert": "Gráfico circular",
+    "Autres": "Otros",
+    "Regrouper dans « Autres » les rubriques sous (% du total)": "Agrupar en «Otros» las categorías por debajo de (% del total)",
+    "{n} % si le champ est vide ; 0 pour ne rien regrouper. Le détail s'affiche au survol de la section « Autres ».": "{n} % si el campo está vacío; 0 para no agrupar nada. El detalle aparece al pasar el ratón por la sección «Otros».",
   },
 };
 // @@I18N-END@@
@@ -9265,6 +10007,6 @@ window.customCards.push(
   pickerCard("my-bank-budget-card", "My Bank — budget", "Réalisé / prévu et barres de réalisation par rubrique, niveaux réglables."),
   pickerCard("my-bank-balance-history-card", "My Bank — évolution du solde", "Historique du solde d'un ou plusieurs comptes (ligne), période réglable."),
   pickerCard("my-bank-upcoming-charge-card", "My Bank — échéances à venir", "Opérations déjà saisies et échéances pas encore saisies à venir, par semaine ou par mois, comptes et horizon réglables."),
-  pickerCard("my-bank-category-spending-card", "My Bank — dépenses par rubrique", "Barres proportionnelles au montant dépensé, rubrique par rubrique, sur la période choisie."),
+  pickerCard("my-bank-category-spending-card", "My Bank — dépenses par rubrique", "Dépenses de la période choisie, rubrique par rubrique, en barres ou en camembert."),
   pickerCard("my-bank-budget-trend-card", "My Bank — respect du budget", "Réalisé / prévu en %, mois par mois, des recettes, dépenses et épargne d'un budget, avec le 100 % en pointillés."),
 );

@@ -2106,6 +2106,52 @@
           "description": "Une opération saisie à la main de même montant, jusqu'à ce nombre de jours avant ou après une ligne du relevé, est prise pour la même opération."
         }
       }
+    },
+    "update_period_settings": {
+      "name": "Régler le début des mois",
+      "description": "Change le jour où commencent les mois d'un profil, par exemple le jour de paie. Budgets, soldes de fin de mois et graphiques suivent.",
+      "fields": {
+        "profile_id": {
+          "name": "Profil",
+          "description": "Identifiant du profil (voir Lister les profils) ; vide : le premier profil, ou tous les profils pour la liste."
+        },
+        "start_day": {
+          "name": "Jour de début",
+          "description": "Jour où commence chaque mois (1 = mois du calendrier ; au-delà du dernier jour du mois : ce dernier jour)."
+        },
+        "previous_month": {
+          "name": "Dans le mois précédent",
+          "description": "Activé : janvier commence en décembre (du 25 décembre au 24 janvier). Désactivé : janvier commence en janvier."
+        }
+      }
+    },
+    "set_period_start": {
+      "name": "Régler le début d'un mois",
+      "description": "Donne à un mois sa propre date de début, par exemple quand la paie arrive en avance ; date vide : retour à la règle générale.",
+      "fields": {
+        "profile_id": {
+          "name": "Profil",
+          "description": "Identifiant du profil (voir Lister les profils) ; vide : le premier profil, ou tous les profils pour la liste."
+        },
+        "month": {
+          "name": "Mois",
+          "description": "Le mois, par exemple 2027-01."
+        },
+        "start": {
+          "name": "Date de début",
+          "description": "Premier jour du mois, dans ce mois ou le précédent ; vide : règle générale."
+        }
+      }
+    },
+    "list_periods": {
+      "name": "Lister les mois",
+      "description": "Renvoie, par profil, le jour de début, les mois qui ont leur propre date de début et les dates du mois précédent, en cours et suivant.",
+      "fields": {
+        "profile_id": {
+          "name": "Profil",
+          "description": "Identifiant du profil (voir Lister les profils) ; vide : le premier profil, ou tous les profils pour la liste."
+        }
+      }
     }
   },
   "selector": {
