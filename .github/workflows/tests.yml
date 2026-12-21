@@ -29,6 +29,13 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: ${{ matrix.install }}
+      # The test tools bring in packages of other integrations (Bluetooth, cameras...), and pip
+      # takes their latest version. Go back to the ones Home Assistant pins, so that a release
+      # that has nothing to do with this integration cannot break its tests.
+      - name: Use the package versions Home Assistant pins
+        run: >-
+          pip install pytest-homeassistant-custom-component
+          -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')"
       - run: python -m pytest -q
 
   card:
